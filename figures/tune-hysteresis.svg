@@ -1,0 +1,41 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1040" height="570">
+<rect width="1040" height="570" fill="#fff"/>
+<g font-family="Arial,sans-serif" fill="#172033">
+<text x="40" y="35" font-size="23">cost-aware: throughput vs required benefit / cost ratio</text>
+<text x="40" y="65" font-size="13">Simulated, phase workload | medians of 3 seeds; whiskers = seed min-max</text>
+<text x="90" y="95" font-size="13">Throughput (million accesses / s)</text>
+<path d="M90 440.0 H780" stroke="#e2e8f0"/>
+<text x="78" y="444.0" text-anchor="end" font-size="12">0</text>
+<path d="M90 374.0 H780" stroke="#e2e8f0"/>
+<text x="78" y="378.0" text-anchor="end" font-size="12">1.21</text>
+<path d="M90 308.0 H780" stroke="#e2e8f0"/>
+<text x="78" y="312.0" text-anchor="end" font-size="12">2.43</text>
+<path d="M90 241.99999999999997 H780" stroke="#e2e8f0"/>
+<text x="78" y="245.99999999999997" text-anchor="end" font-size="12">3.64</text>
+<path d="M90 176.0 H780" stroke="#e2e8f0"/>
+<text x="78" y="180.0" text-anchor="end" font-size="12">4.85</text>
+<path d="M90 110.0 H780" stroke="#e2e8f0"/>
+<text x="78" y="114.0" text-anchor="end" font-size="12">6.06</text>
+<text x="90.0" y="463" font-size="12" text-anchor="middle">0.25</text>
+<text x="240.49196147001678" y="463" font-size="12" text-anchor="middle">0.5</text>
+<text x="390.98392294003355" y="463" font-size="12" text-anchor="middle">1</text>
+<text x="479.01607705996645" y="463" font-size="12" text-anchor="middle">1.5</text>
+<text x="629.5080385299832" y="463" font-size="12" text-anchor="middle">3</text>
+<text x="780.0" y="463" font-size="12" text-anchor="middle">6</text>
+<polyline points="90.0,146.76644866149752 240.49196147001678,145.63465094989232 390.98392294003355,149.60682561081467 479.01607705996645,152.91515738319936 629.5080385299832,159.19445814854788 780.0,165.69685365512623" stroke="#2563eb" fill="none" stroke-width="2"/>
+<path d="M90.0 146.90792337544826 V146.41820321177283 M87.0 146.90792337544826 H93.0 M87.0 146.41820321177283 H93.0" stroke="#2563eb"/>
+<circle cx="90.0" cy="146.76644866149752" r="3" fill="#2563eb"/>
+<path d="M240.49196147001678 145.63465094989232 V145.3571428571429 M237.49196147001678 145.63465094989232 H243.49196147001678 M237.49196147001678 145.3571428571429 H243.49196147001678" stroke="#2563eb"/>
+<circle cx="240.49196147001678" cy="145.63465094989232" r="3" fill="#2563eb"/>
+<path d="M390.98392294003355 149.77006566537312 V149.4435855562562 M387.98392294003355 149.77006566537312 H393.98392294003355 M387.98392294003355 149.4435855562562 H393.98392294003355" stroke="#2563eb"/>
+<circle cx="390.98392294003355" cy="149.60682561081467" r="3" fill="#2563eb"/>
+<path d="M479.01607705996645 153.1436934595812 V152.60500127953827 M476.01607705996645 153.1436934595812 H482.01607705996645 M476.01607705996645 152.60500127953827 H482.01607705996645" stroke="#2563eb"/>
+<circle cx="479.01607705996645" cy="152.91515738319936" r="3" fill="#2563eb"/>
+<path d="M629.5080385299832 159.46652490614525 V158.86253670427897 M626.5080385299832 159.46652490614525 H632.5080385299832 M626.5080385299832 158.86253670427897 H632.5080385299832" stroke="#2563eb"/>
+<circle cx="629.5080385299832" cy="159.19445814854788" r="3" fill="#2563eb"/>
+<path d="M780.0 166.14848447273795 V165.50640692480806 M777.0 166.14848447273795 H783.0 M777.0 165.50640692480806 H783.0" stroke="#2563eb"/>
+<circle cx="780.0" cy="165.69685365512623" r="3" fill="#2563eb"/>
+<text x="800" y="115" font-size="12" fill="#2563eb">cost-aware</text>
+<text x="435" y="500" text-anchor="middle" font-size="14">Required benefit / cost ratio</text>
+<text x="40" y="540" font-size="12"></text>
+</g></svg>

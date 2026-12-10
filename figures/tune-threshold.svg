@@ -1,0 +1,41 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1040" height="570">
+<rect width="1040" height="570" fill="#fff"/>
+<g font-family="Arial,sans-serif" fill="#172033">
+<text x="40" y="35" font-size="23">access count: throughput vs promotion threshold (decayed accesses)</text>
+<text x="40" y="65" font-size="13">Simulated, phase workload | medians of 3 seeds; whiskers = seed min-max</text>
+<text x="90" y="95" font-size="13">Throughput (million accesses / s)</text>
+<path d="M90 440.0 H780" stroke="#e2e8f0"/>
+<text x="78" y="444.0" text-anchor="end" font-size="12">0</text>
+<path d="M90 374.0 H780" stroke="#e2e8f0"/>
+<text x="78" y="378.0" text-anchor="end" font-size="12">1.21</text>
+<path d="M90 308.0 H780" stroke="#e2e8f0"/>
+<text x="78" y="312.0" text-anchor="end" font-size="12">2.43</text>
+<path d="M90 242.0 H780" stroke="#e2e8f0"/>
+<text x="78" y="246.0" text-anchor="end" font-size="12">3.64</text>
+<path d="M90 176.0 H780" stroke="#e2e8f0"/>
+<text x="78" y="180.0" text-anchor="end" font-size="12">4.86</text>
+<path d="M90 110.0 H780" stroke="#e2e8f0"/>
+<text x="78" y="114.0" text-anchor="end" font-size="12">6.07</text>
+<text x="90.0" y="463" font-size="12" text-anchor="middle">1</text>
+<text x="228.0" y="463" font-size="12" text-anchor="middle">2</text>
+<text x="366.0" y="463" font-size="12" text-anchor="middle">4</text>
+<text x="504.0" y="463" font-size="12" text-anchor="middle">8</text>
+<text x="642.0" y="463" font-size="12" text-anchor="middle">16</text>
+<text x="780.0" y="463" font-size="12" text-anchor="middle">32</text>
+<polyline points="90.0,375.94815003148494 228.0,253.95782340527 366.0,172.63093898779334 504.0,149.35121342020886 642.0,145.54190258386978 780.0,148.51436054032843" stroke="#2563eb" fill="none" stroke-width="2"/>
+<path d="M90.0 376.0513981140676 V375.92097948343684 M87.0 376.0513981140676 H93.0 M87.0 375.92097948343684 H93.0" stroke="#2563eb"/>
+<circle cx="90.0" cy="375.94815003148494" r="3" fill="#2563eb"/>
+<path d="M228.0 253.95782340527 V253.88174587073541 M225.0 253.95782340527 H231.0 M225.0 253.88174587073541 H231.0" stroke="#2563eb"/>
+<circle cx="228.0" cy="253.95782340527" r="3" fill="#2563eb"/>
+<path d="M366.0 172.66897775506067 V172.36466761692236 M363.0 172.66897775506067 H369.0 M363.0 172.36466761692236 H369.0" stroke="#2563eb"/>
+<circle cx="366.0" cy="172.63093898779334" r="3" fill="#2563eb"/>
+<path d="M504.0 149.5033684892781 V149.2316630087974 M501.0 149.5033684892781 H507.0 M501.0 149.2316630087974 H507.0" stroke="#2563eb"/>
+<circle cx="504.0" cy="149.35121342020886" r="3" fill="#2563eb"/>
+<path d="M642.0 145.62884833762365 V145.3571428571429 M639.0 145.62884833762365 H645.0 M639.0 145.3571428571429 H645.0" stroke="#2563eb"/>
+<circle cx="642.0" cy="145.54190258386978" r="3" fill="#2563eb"/>
+<path d="M780.0 148.62847684213028 V148.31873259438225 M777.0 148.62847684213028 H783.0 M777.0 148.31873259438225 H783.0" stroke="#2563eb"/>
+<circle cx="780.0" cy="148.51436054032843" r="3" fill="#2563eb"/>
+<text x="800" y="115" font-size="12" fill="#2563eb">access count</text>
+<text x="435" y="500" text-anchor="middle" font-size="14">Promotion threshold (decayed accesses)</text>
+<text x="40" y="540" font-size="12"></text>
+</g></svg>
