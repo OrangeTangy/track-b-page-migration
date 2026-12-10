@@ -2,27 +2,86 @@
 
 ECSE 4320/6320 Track B research project, topic 3: page migration in heterogeneous memory.
 
-## What I am doing, in one paragraph
+## The goal
 
-Newer servers can add a second, slower kind of main memory next to normal DRAM. An example is a CXL memory expander, which sits on a PCIe-like link. The operating system then has to decide which pages live in the small, fast local DRAM and which live in the big, slow remote memory. It can also **move** (migrate) a page later, if the page turns out to be hot. Moving a page is not free: the OS has to copy 4 KiB over the link, update the page table and flush TLBs. This project asks **when that move pays for itself, and when it makes things worse**. I wrote a trace-driven simulator in C, ran six placement policies on four access patterns, and swept every major cost (capacity, remote latency, migration cost, copy bandwidth, how long a hot set lasts, and page size). The class slide on migration (Thread 1-3-2, p. 4) gives the rule to beat: migrate only if `N x (L_remote - L_local) > C_migration`, where N is how many more times the page will be used.
+Some newer servers have two kinds of main memory: a small amount of fast local DRAM, and a larger amount of slower memory attached over a link (CXL). The operating system decides which pages of a program live in which kind. It can also **move** (migrate) a page from slow to fast memory once the page turns out to be busy.
 
-## Main results
+Moving a page costs time. The OS must copy the page over the link, update the page table and flush TLBs. **The goal of this project is to find out when moving pages pays off, when it makes a program slower, and what a good rule for deciding looks like.** The starting point is the rule from class (Thread 1-3-2, p. 4): move a page only if
 
-| Phase-changing workload (the main case) | Throughput, M accesses/s | vs static | Pages moved | Copy traffic | p99.9 latency |
+```text
+N x (L_remote - L_local) > C_migration
+```
+
+where N is how many more times the page will be used. With my default numbers, a page has to be used about **20 more times** before moving it pays off.
+
+## How the experiment works
+
+```text
+   program --(one memory access at a time)--> page is local?  yes: 122 ns
+                                                              no:  250 ns + link time
+   policy watches the accesses and decides which pages to move;
+   each move = 2 us of OS work (paid by the program) + a 4 KiB copy on the link
+```
+
+- **What I built:** a simulator in C (`src/pagesim.c`). It feeds a stream of 4 million memory accesses through a two-tier memory and adds up the time.
+- **What it compares:** six placement rules (policies):
+  - never move (the baseline)
+  - move on every slow access
+  - move after a page has been used a set number of times (two settings: 4 and 16)
+  - my cost-aware rule, built on the class formula
+  - two upper bounds: perfect static placement chosen with knowledge of the future, and "everything fits in fast memory"
+- **What it runs on:** four access patterns:
+  - **stable:** the same pages stay hot.
+  - **phase:** the hot pages change every 500,000 accesses. This is the main case.
+  - **uniform:** no page is hotter than another.
+  - **scan:** one pass straight through memory.
+- **How the costs are set:** the fast-memory latency is the 122 ns we measured on our Ryzen in class project 2. The other costs are estimates, so each one is swept over a wide range instead of trusted.
+- **How it is checked:** 24 automated checks against answers known in advance. The simulator also refuses to report a run if its own bookkeeping doesn't add up.
+
+## What I found
+
+On the phase workload, the main case:
+
+| Policy | Throughput, M accesses/s | vs never moving | Pages moved | Copy traffic | p99.9 latency |
 |---|---:|---:|---:|---:|---:|
-| Static placement, first touch (baseline) | 4.39 | 1.00x | 0 | 0 MiB | 252 ns |
-| Promote on every remote touch | 1.18 | **0.27x** | 684,169 | 5,345 MiB | 4,252 ns |
-| Access count, threshold 4 | 4.92 | 1.12x | 35,520 | 278 MiB | 4,252 ns |
-| Access count, threshold 16 (tuned) | **5.42** | **1.23x** | 6,286 | 49 MiB | 4,252 ns |
+| Never move (first touch, baseline) | 4.39 | 1.00x | 0 | 0 MiB | 252 ns |
+| Move on every slow access | 1.18 | **0.27x** | 684,169 | 5,345 MiB | 4,252 ns |
+| Move after 4 uses | 4.92 | 1.12x | 35,520 | 278 MiB | 4,252 ns |
+| Move after 16 uses (tuned) | **5.42** | **1.23x** | 6,286 | 49 MiB | 4,252 ns |
 | Cost-aware (mine, untuned) | 5.28 | 1.20x | 1,548 | 12 MiB | **252 ns** |
-| Static oracle (knows the whole trace) | 5.88 | 1.34x | 0 | 0 MiB | 252 ns |
-| Everything local (upper bound) | 7.04 | 1.60x | 0 | 0 MiB | 122 ns |
+| Perfect static placement (knows the future) | 5.88 | 1.34x | 0 | 0 MiB | 252 ns |
+| Everything in fast memory (upper bound) | 7.04 | 1.60x | 0 | 0 MiB | 122 ns |
 
-1. **Migrating too eagerly is a disaster.** Promoting a page on every remote touch made the program 3.7x *slower* than never migrating. Each move costs about 2.5 µs, but at 128 ns saved per access a page needs about 20 more uses before the move pays off. Most pages never get them.
-2. **The best fixed setting is not the most robust one.** A simple access counter with a well-chosen threshold (16) was the fastest policy at the default settings. But it lost to doing nothing at all when migrations got expensive (32 µs: 3.59 vs 4.39). With 64 KiB pages it was 2.9x slower than doing nothing (1.50 vs 4.32).
-3. **The cost-aware policy is the most robust.** It applies the slide's break-even rule, plus a safety margin and a check that the link is not already busy copying. It was never worse than static placement in any sweep of the phase workload, and it moved 4-23x fewer pages than the counters. It also kept the p99.9 latency at 252 ns, because so few accesses triggered a migration stall. It still only closed 60% of the gap to the static oracle.
-4. **"More local hits" is the wrong goal.** The threshold-4 counter got 80% of accesses local, against 65% for cost-aware, and was still slower, because it paid for 23x more moves.
-5. **My policy has a real failure case.** On a one-pass streaming scan it was 14% slower than static. Its counts reach the break-even point only near the end of each page's burst, so it pays for the move just as the page stops being used.
+1. **Moving pages too eagerly is much worse than never moving them.** Moving on every slow access made the program 3.7x slower. Most pages are not used the ~20 more times needed to repay a move.
+2. **Migration only clearly helps when the hot pages change.** When the hot set stays the same, placing pages where they are first touched is already within 4% of perfect, because hot pages get touched first. When it changes (phase), migration gains about 20% at the default costs, and up to 68% when slow memory is 600 ns.
+3. **More pages in fast memory does not mean faster.** Moving after 4 uses served 80% of accesses from fast memory and my rule only 65%, yet mine was faster, because it made 23x fewer moves.
+4. **The best-tuned rule is fragile.** "Move after 16 uses" was the fastest at the default costs. When moves got expensive (32 µs each) or pages got bigger (64 KiB), it became slower than never moving at all, by up to 2.9x.
+5. **A rule that weighs cost against benefit is the safe choice.** My cost-aware rule was never slower than never moving, in any setting I swept on the phase workload. It also kept the worst-case (p99.9) latency at 252 ns, because so few accesses had to wait on a move. It closed only 60% of the gap to perfect placement, though.
+6. **Big pages hurt placement.** With 2 MiB pages, hot and cold data share the same page, so even perfect placement gains only 7% instead of 34%.
+7. **My rule has a blind spot: streaming.** On a single pass through memory it was 14% slower than never moving. It only realises a page is busy near the end of the page's burst of use, and pays for the move just as the page goes cold.
+
+## My assumptions vs what I found
+
+These are the assumptions the project's design rested on, or that the class projects suggested. They were not written down as separate predictions before the runs, so read this as a check of the design, not a pre-registered test.
+
+| What I assumed going in | What happened | Held? |
+|---|---|---|
+| Migration speeds things up when memory is tiered | Only when the hot set changes over time. With a stable hot set, first touch was already near-perfect. With no hot set (uniform), every move was wasted. | Partly |
+| More accesses served from fast memory means a faster program | Moving after 4 uses beat my rule on fast-memory hits (80% vs 65%) but lost on speed. The cost of moving matters as much as where pages end up. | **No** |
+| A rule built on the class break-even formula would beat simple counting | At default costs a well-tuned counter beat it (5.42 vs 5.28). Mine won only when costs got worse, but it never lost to doing nothing. | Partly: it is safer, not faster |
+| The class formula is the right test for "should I move this page?" | Every case where migration hurt is one where the expected future uses N never arrived. But the formula needs a good guess of N, and my rule's guess was wrong for streaming. | Yes, as the rule; the hard part is estimating N |
+| Bigger pages help, as huge pages did in class project 2 (8-12% faster) | For placement they hurt: a 2 MiB page mixes hot and cold data. The simulator does not count the TLB savings, so the real answer is a trade-off. | **No** (for placement) |
+| My default costs (250 ns remote, 2 µs per move, 8 GB/s copies) are realistic | Unknown, so all of them were swept. The ranking of the policies changes with them, which is itself a finding: no fixed rule wins everywhere. | Not testable here |
+
+The simulator itself also makes simplifying assumptions. These push the results in known directions:
+
+| Simulator assumption | Effect on the findings |
+|---|---|
+| One memory access at a time (no overlapping misses) | Overstates how much slow memory hurts, so overstates the gain from any migration |
+| Policies know exact per-page use counts for free | Flatters the counting rules and mine. Real systems must sample counts, at a cost |
+| No caches or TLB modelled | Ignores the TLB benefit of big pages, so understates them |
+| Synthetic access patterns | Each pattern isolates one behavior, but real programs mix them |
+| Moving a dirty page back costs the same as a clean one | Understates the cost of demotions for write-heavy programs |
 
 ## 1. Proposal
 
@@ -181,15 +240,14 @@ The project asks for at least one regime where migration hurts. There are severa
 
 All five follow from the slide's rule. Migration hurts whenever the future accesses N that a policy expects do not arrive before the page cools down.
 
-## 8. Honest limits and next steps
+## 8. Next steps
 
-- **One outstanding miss at a time.** Real cores overlap several misses, which hides part of the remote latency and makes migration worth less than shown here.
-- **Free, perfect access counts.** The policies see exact per-page counts at no cost. Real systems sample them with hint faults or hardware counters, which costs time and misses pages. This flatters both counter-based policies.
-- **No caches or TLB.** Every access is treated as a cache miss, and the TLB benefit of huge pages is ignored.
-- **Synthetic traces only.** The next step is to replay real miss traces, for example from Intel PIN or gem5, through the same simulator.
-- **The static oracle is not the true optimum.** A dynamic oracle that knows when each phase starts would be stronger. No online policy reached even the static oracle here.
-- **The scan failure has a known fix.** Remembering how fast a page's count is rising, not just its value, would let the cost-aware policy act early on streams.
-- **Writes are tracked but not charged.** Writing back a dirty page on demotion would make demotions cost more.
+The limits of the model are listed under "My assumptions vs what I found" above. The most useful next steps:
+
+- **Replay real programs.** Run real miss traces (for example from Intel PIN or gem5) through the same simulator, instead of synthetic patterns.
+- **Fix the streaming blind spot.** Let the cost-aware rule use how fast a page's count is rising, not just its value, so it can act early on streams.
+- **Add overlapping misses and sampled counts.** These would make the model closer to real hardware and real kernels.
+- **Compare against a stronger oracle.** A dynamic oracle, one that knows when each phase starts, would beat perfect static placement. No online rule reached even the static one here.
 
 ## 9. Reproduce
 
