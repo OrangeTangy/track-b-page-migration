@@ -348,6 +348,6 @@ It prints one JSON line with every setting and metric.
 
 ## 12. AI use
 
-Claude Code (Anthropic) was used for this project. It wrote the simulator, the scripts and tests, ran the experiments for both studies, and drafted this report and the README. The full note is in [AI-USE.md](../AI-USE.md): which tool did what, what was checked and how, and the limits of the AI's work.
+The student chose the project, designed the prompt that defined it, wrote the use-case (workload) and settings scripts (page size, phase length), and supplied the measured 122 ns local latency. Claude Code (Anthropic) built the simulator around them, wrote the run and analysis scripts and tests, ran the experiments and verification for both studies, and drafted this report and the README. The full note is in [AI-USE.md](../AI-USE.md): which tool did what, what was checked and how, and the limits of the AI's work.
 
-> **TODO (student):** In your own words, add what you personally verified, modified or rejected. Fill in the matching sections of [AI-USE.md](../AI-USE.md).
+> **TODO (student):** Add anything else you personally verified, modified or rejected, here and in [AI-USE.md](../AI-USE.md).

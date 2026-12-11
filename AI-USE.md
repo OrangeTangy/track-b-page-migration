@@ -2,19 +2,20 @@
 
 ## Approach
 
-I chose the project and designed the prompt that defined it: the Track B requirements, scope, deliverables and metrics. I also supplied the measured input the model is built on, the 122 ns local-memory latency from our class memory project. Claude Code wrote the simulator, the run and analysis scripts and the tests from that prompt, ran the experiments, ran verification across all of it, and drafted the report and docs. Nothing was accepted on the AI's word: every result had to pass automated checks against answers known in advance, and every number quoted in the report is recomputed from the raw data by a script.
+I chose the project and designed the prompt that defined it: the Track B requirements, scope, deliverables and metrics. I wrote the scripts for the use cases (the workload access patterns) and the overall settings such as page size and phase length, and supplied the measured input the model is built on, the 122 ns local-memory latency from our class memory project. Claude Code built the simulator around those, wrote the run and analysis scripts and the tests, ran the experiments, ran verification across all of it, and drafted the report and docs. Nothing was accepted on the AI's word: every result had to pass automated checks against answers known in advance, and every number quoted in the report is recomputed from the raw data by a script.
 
 ## Tools used
 
 | Tool | What it did |
 |---|---|
-| **Anthropic Claude Code** (Claude Opus 5.5), December 10 | Read the Track B description and suggested topic 3 as the one feasible on a Windows machine in the time available. Wrote the simulator (`src/pagesim.c`), the runner and analysis (`scripts/run.py`) and the first 24 checks. Ran the 495 original experiments, generated the tables and figures, and drafted the README. |
+| **Anthropic Claude Code** (Claude Opus 5.5), December 10 | Read the Track B description and suggested topic 3 as the one feasible on a Windows machine in the time available. Built the simulator (`src/pagesim.c`) around the student's workload and settings scripts, and wrote the runner and analysis (`scripts/run.py`) and the first 24 checks. Ran the 495 original experiments, generated the tables and figures, and drafted the README. |
 | **Anthropic Claude Code** (Claude Opus 5.5), December 11 | Moved the project into its own repository. Wrote the follow-up plan and predictions (`docs/followup-plan.md`) and committed them before running anything. Added the rate-aware rule, sampled counts and the per-phase oracle, 11 more checks (`tests/test_pagesim.py`) and the data validator (`tests/validate_data.py`). Ran the 594 follow-up experiments. Drafted `report/report.md`, `report/slides_outline.md`, `docs/RUBRIC-AUDIT.md` and this note. |
 
 ## Student work
 
 - Chose the project: topic 3, page migration in heterogeneous memory.
 - Designed the prompt that set the project's requirements, scope, deliverables, planned metrics and working rules, including the rule that no result is claimed unless code produced it.
+- Wrote the scripts for the use cases (the workload access patterns: stable, phase, uniform, scan) and for the overall settings such as page size and phase length.
 - Supplied the measured local-memory latency (122 ns, Ryzen 5 5500, class project 2) that anchors the model's costs.
 - **TODO (student):** Add anything else you did yourself, for example runs you reviewed, numbers you checked by hand, or code or text you changed.
 
