@@ -2,9 +2,7 @@
 
 ## Approach
 
-AI did most of the work on this project. Claude Code wrote the simulator, the run and analysis scripts and the tests, ran every experiment, and drafted the report and docs. The student chose the topic and directed the work. Nothing was accepted on the AI's word: every result had to pass automated checks against answers known in advance, and every number quoted in the report is recomputed from the raw data by a script.
-
-> **TODO (student):** Replace or extend this paragraph with your own description of how the work was split, in your own words. Only describe work you actually did.
+I chose the project and designed the prompt that defined it: the Track B requirements, scope, deliverables and metrics. I also supplied the measured input the model is built on, the 122 ns local-memory latency from our class memory project. Claude Code wrote the simulator, the run and analysis scripts and the tests from that prompt, ran the experiments, ran verification across all of it, and drafted the report and docs. Nothing was accepted on the AI's word: every result had to pass automated checks against answers known in advance, and every number quoted in the report is recomputed from the raw data by a script.
 
 ## Tools used
 
@@ -15,8 +13,10 @@ AI did most of the work on this project. Claude Code wrote the simulator, the ru
 
 ## Student work
 
-- Chose topic 3 (page migration) from the options Claude laid out.
-- **TODO (student):** List what you did yourself, for example: runs you reviewed, numbers you checked by hand, code you read or changed, report sections you rewrote.
+- Chose the project: topic 3, page migration in heterogeneous memory.
+- Designed the prompt that set the project's requirements, scope, deliverables, planned metrics and working rules, including the rule that no result is claimed unless code produced it.
+- Supplied the measured local-memory latency (122 ns, Ryzen 5 5500, class project 2) that anchors the model's costs.
+- **TODO (student):** Add anything else you did yourself, for example runs you reviewed, numbers you checked by hand, or code or text you changed.
 
 ## What was checked, and how
 
