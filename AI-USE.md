@@ -17,10 +17,7 @@ I chose the project and designed the prompt that defined it: the Track B require
 - Designed the prompt that set the project's requirements, scope, deliverables, planned metrics and working rules, including the rule that no result is claimed unless code produced it.
 - Wrote the scripts for the use cases (the workload access patterns: stable, phase, uniform, scan) and for the overall settings such as page size and phase length.
 - Supplied the measured local-memory latency (122 ns, Ryzen 5 5500, class project 2) that anchors the model's costs.
-- **Checked three results by hand.** I worked these out myself and compared them with the tables:
-  - **Break-even count (19.6 uses).** A 4 KiB copy at 8 GB/s takes 4096 / 8 = 512 ns, so the formula gives (2000 + 512) / (250 − 122) = 19.6. This matches "about 20 more uses" in the report.
-  - **All-local throughput (7.04 M accesses/s).** Each access is 20 ns of compute plus 122 ns of memory, 142 ns in total, and 1000 / 142 = 7.04. This matches the "all local (bound)" row.
-  - **Remote latency (252 ns).** 250 ns plus the time a 64-byte line spends on a 32 GB/s link (64 / 32 = 2 ns) gives 252 ns. This is why p99.9 is exactly 252 ns in so many rows.
+- Checked three results by hand (break-even count, all-local throughput, remote latency); details under "What was checked" below.
 
 ## What was checked, and how (I used my own judgement and intuition to make sure the AI outputs worked and the solution made sense)
 
