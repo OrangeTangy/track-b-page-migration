@@ -17,8 +17,8 @@ import sys
 from concurrent.futures import ThreadPoolExecutor
 
 HERE = pathlib.Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(HERE.parent / "common"))
-import charts  # noqa: E402  (the repo's dependency-free SVG plotter)
+sys.path.insert(0, str(HERE / "scripts"))
+import charts  # noqa: E402  (dependency-free SVG plotter, scripts/charts.py)
 
 EXE = HERE / "build" / ("pagesim.exe" if os.name == "nt" else "pagesim")
 RAW = HERE / "data" / "raw.jsonl"

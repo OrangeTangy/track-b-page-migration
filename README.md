@@ -254,13 +254,13 @@ The limits of the model are listed under "My assumptions vs what I found" above.
 Requirements: Python 3 and GCC with `gcc` on the PATH. We used GCC 16.2 from w64devkit on Windows 11. Nothing else is needed: the figures come from the repo's own dependency-free plotter, `common/charts.py`.
 
 ```text
-python track-b-page-migration/scripts/run.py all
+python scripts/run.py all
 ```
 
 This builds the simulator, runs the 24 checks, runs all 495 experiments (about 30 s on 6 cores) and regenerates [results/RESULTS.md](results/RESULTS.md) and [figures/](figures/). Every run is deterministic for a given seed, so the regenerated files should match the committed ones exactly. A single run looks like:
 
 ```text
-track-b-page-migration/build/pagesim.exe --workload phase --policy cost --mig-overhead 8000
+build/pagesim --workload phase --policy cost --mig-overhead 8000
 ```
 
 It prints one JSON line containing every setting and metric.
