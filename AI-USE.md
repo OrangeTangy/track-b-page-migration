@@ -44,10 +44,11 @@ I chose the project and designed the prompt that defined it: the Track B require
   - The first oracle used a quadratic selection loop. It was replaced with a sort.
 - **Claims corrected.** A first draft said seed-to-seed spread was under 1.5%. The worst case is 3.6%, and the text was corrected.
 - **Failed predictions kept.** Four of the nine follow-up predictions failed (P4, P5, P7, P8) and are reported as failed. The free-moves oracle was added after P7 failed and is marked as such.
-- **I checked the numbers my hand (using my own judgement) and determined they made sense**
-  -Break-even count (19.6 uses). A 4 KiB copy at 8 GB/s takes 4096 / 8 = 512 ns. The formula gives (2000 + 512) / (250 − 122) = 19.6, which should     match "about 20 more uses" in the report.
-  -All-local throughput (7.04 M accesses/s). Each access is 20 ns of compute plus 122 ns of memory, so 142 ns. 1000 / 142 = 7.04, which matches       the "all local (bound)" row.
-  -Remote latency (252 ns). 250 ns plus the time a 64-byte line spends on a 32 GB/s link (64 / 32 = 2 ns) gives 252 ns. That's why p99.9 is           exactly 252 in so many rows.
+- **Checked three results by hand.** I worked these out myself and compared them with the tables:
+  - **Break-even count (19.6 uses).** A 4 KiB copy at 8 GB/s takes 4096 / 8 = 512 ns, so the formula gives (2000 + 512) / (250 − 122) = 19.6. This matches "about 20 more uses" in the report.
+  - **All-local throughput (7.04 M accesses/s).** Each access is 20 ns of compute plus 122 ns of memory, 142 ns in total, and 1000 / 142 = 7.04. This matches the "all local (bound)" row.
+  - **Remote latency (252 ns).** 250 ns plus the time a 64-byte line spends on a 32 GB/s link (64 / 32 = 2 ns) gives 252 ns. This is why p99.9 is exactly 252 ns in so many rows.
+
 
 ## Limits of the AI's work
 
