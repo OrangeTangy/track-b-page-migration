@@ -5,6 +5,7 @@
 | Tool | What it did |
 |---|---|
 | **Anthropic Claude Code** (Claude Opus 5.5), December 10 | Read the Track B project description and suggested topic 3 as the one feasible on a Windows machine in the time available. Wrote the simulator (`src/pagesim.c`), the runner, tests and analysis (`scripts/run.py`). Ran all 495 experiments, generated the tables and figures, and drafted `README.md` and this note. |
+| **Anthropic Claude Code** (Claude Opus 5.5), December 11 | Moved the project into its own repository. Wrote the follow-up plan and predictions (`docs/followup-plan.md`) and committed them before running anything. Added the rate-aware rule, sampled counts and the per-phase oracle to the simulator, plus 11 more checks. Ran the 594 follow-up experiments on macOS and drafted README section 11. |
 
 ## What the student decided
 
@@ -20,6 +21,8 @@
 - **Bugs caught during review.**
   - Unknown policy names were silently treated as "never migrate". They are now rejected, and a test covers it.
   - The first oracle placement used a quadratic selection loop; it was replaced with a sort.
+- **Follow-up checks.** `--sample 1` reproduces the unsampled runs exactly. A one-window per-phase oracle reproduces the static oracle exactly. All 495 original runs give identical numbers on macOS/clang and Windows/GCC. One new check failed at first because of a test-setup error (the small test trace was shorter than one phase), and was fixed in the test, not the simulator.
+- **Predictions that failed were kept.** Four of the nine follow-up predictions did not hold (P4, P5, P7, P8). The free-moves oracle was added after P7 failed and is marked as such.
 - **Claims checked against the data.** Every claim in the README was checked against `results/RESULTS.md`, and the robustness claim ("cost-aware never lost to static in any phase sweep") with a script. One claim was wrong in the first draft: it said seed-to-seed spread was under 1.5%, when the worst case is 3.6%. It was corrected.
 
 ## Limits of the AI's work

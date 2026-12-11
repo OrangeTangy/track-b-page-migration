@@ -21,7 +21,7 @@
 
 typedef struct {
     const char *workload;  /* stable | phase | uniform | scan */
-    const char *policy;    /* none | oracle | ideal | touch | count | cost */
+    const char *policy;    /* none | oracle | window | ideal | touch | count | cost | rate */
     uint64_t seed;
     long accesses;
     long footprint_mib;
@@ -40,11 +40,13 @@ typedef struct {
     long phase_len;        /* phase workload: accesses per phase */
     double zipf;           /* skew of the hot-page distribution */
     double write_frac;
+    long sample;           /* each access is seen by the policy with probability 1/sample */
+    double horizon;        /* rate policy: accesses ahead that a page's current rate is assumed to last */
 } Config;
 
 static Config cfg = {
     "stable", "none", 1, 4000000, 256, 0.25, 4, 122.0, 250.0, 20.0,
-    32.0, 8.0, 2000.0, 100000, 4.0, 1.5, 50000.0, 500000, 1.0, 0.3,
+    32.0, 8.0, 2000.0, 100000, 4.0, 1.5, 50000.0, 500000, 1.0, 0.3, 1, 100000.0,
 };
 
 static void usage_error(const char *msg)
@@ -81,16 +83,19 @@ static void parse_args(int argc, char **argv)
         else if (!strcmp(k, "phase-len")) cfg.phase_len = atol(v);
         else if (!strcmp(k, "zipf")) cfg.zipf = atof(v);
         else if (!strcmp(k, "write-frac")) cfg.write_frac = atof(v);
+        else if (!strcmp(k, "sample")) cfg.sample = atol(v);
+        else if (!strcmp(k, "horizon")) cfg.horizon = atof(v);
         else usage_error("unknown option");
     }
-    if (cfg.accesses <= 0 || cfg.footprint_mib <= 0 || cfg.page_kib <= 0 || cfg.epoch <= 0)
+    if (cfg.accesses <= 0 || cfg.footprint_mib <= 0 || cfg.page_kib <= 0 || cfg.epoch <= 0 ||
+        cfg.sample <= 0 || cfg.phase_len <= 0 || cfg.horizon <= 0)
         usage_error("sizes must be positive");
     if (cfg.local_frac < 0 || cfg.local_frac > 1)
         usage_error("local-frac must be in [0, 1]");
-    const char *policies[] = { "none", "oracle", "ideal", "touch", "count", "cost" };
+    const char *policies[] = { "none", "oracle", "window", "ideal", "touch", "count", "cost", "rate" };
     const char *workloads[] = { "stable", "phase", "uniform", "scan" };
     int known = 0;
-    for (int i = 0; i < 6; i++) known |= !strcmp(cfg.policy, policies[i]);
+    for (int i = 0; i < 8; i++) known |= !strcmp(cfg.policy, policies[i]);
     if (!known) usage_error("unknown policy");
     known = 0;
     for (int i = 0; i < 4; i++) known |= !strcmp(cfg.workload, workloads[i]);
@@ -297,7 +302,39 @@ static double break_even_accesses(void)
     return (cfg.mig_overhead + copy_ns()) / (cfg.lat_remote - cfg.lat_local);
 }
 
-static void on_remote_access(int32_t p)
+/* Rate estimate (rate policy): the access indices of each page's last RATE_K
+   seen accesses, kept in a small ring. */
+#define RATE_K 4
+static uint32_t *stamps;   /* npages x RATE_K, access index + 1; 0 = empty */
+static uint8_t *nstamps;
+
+static void record_stamp(int32_t p, long i)
+{
+    uint8_t n = nstamps[p];
+    stamps[(long)p * RATE_K + n % RATE_K] = (uint32_t)(i + 1);
+    n++;
+    if (n == 2 * RATE_K)
+        n = RATE_K;            /* stays >= K once full; n % K is always the next slot */
+    nstamps[p] = n;
+}
+
+/* Expected future accesses: the larger of the decayed count and the page's
+   recent rate (from its K-th most recent seen access) times the horizon. */
+static double predicted_uses(int32_t p, long i)
+{
+    double n = count[p];
+    if (nstamps[p] >= RATE_K) {
+        /* the slot about to be overwritten holds the oldest of the last K stamps */
+        long oldest = (long)stamps[(long)p * RATE_K + nstamps[p] % RATE_K] - 1;
+        double span = (double)(i - oldest);
+        if (span < 1) span = 1;
+        double by_rate = (RATE_K - 1) * (double)cfg.sample / span * cfg.horizon;
+        if (by_rate > n) n = by_rate;
+    }
+    return n;
+}
+
+static void on_remote_access(int32_t p, long i)
 {
     if (tier[p] != REMOTE)
         return;
@@ -320,6 +357,20 @@ static void on_remote_access(int32_t p)
         }
         if (count[p] * gain > cfg.hysteresis * (cost + loss))
             promote(p);
+    } else if (is("rate")) {
+        if (backlog > cfg.backlog_limit)
+            return;
+        double gain = cfg.lat_remote - cfg.lat_local;
+        double cost = cfg.mig_overhead + copy_ns();
+        double loss = 0;
+        if (occupancy >= capacity) {
+            if (lru_tail < 0)
+                return;
+            cost *= 2;
+            loss = predicted_uses(lru_tail, i) * gain;
+        }
+        if (predicted_uses(p, i) * gain > cfg.hysteresis * (cost + loss))
+            promote(p);
     }
 }
 
@@ -333,6 +384,54 @@ static int by_freq_desc(const void *a, const void *b)
     if (fa != fb)
         return fa < fb ? 1 : -1;
     return *(const int32_t *)a - *(const int32_t *)b;   /* deterministic tie-break */
+}
+
+static int by_freq_asc(const void *a, const void *b) { return by_freq_desc(b, a); }
+
+/* Per-phase oracle: at each window boundary, swap in the next window's hot
+   remote pages for the coldest local pages when the known gain pays for both
+   copies. The first window is placed for free, like the static oracle. */
+static void window_oracle(long start, long lines_per_page, int32_t *in, int32_t *out)
+{
+    long end = start + cfg.phase_len;
+    if (end > cfg.accesses) end = cfg.accesses;
+    memset(freq, 0, sizeof(long) * npages);
+    for (long i = start; i < end; i++)
+        freq[(trace[i] & ~WRITE_BIT) / lines_per_page]++;
+    if (start == 0) {
+        for (long p = 0; p < npages; p++) in[p] = (int32_t)p;
+        qsort(in, npages, sizeof(int32_t), by_freq_desc);
+        for (long k = 0; k < capacity; k++) {
+            tier[in[k]] = LOCAL;
+            lru_push_front(in[k]);
+        }
+        occupancy = capacity;
+        return;
+    }
+    long nin = 0, nout = 0;
+    for (long p = 0; p < npages; p++) {
+        if (tier[p] == REMOTE) in[nin++] = (int32_t)p;
+        else if (tier[p] == LOCAL) out[nout++] = (int32_t)p;
+    }
+    qsort(in, nin, sizeof(int32_t), by_freq_desc);
+    qsort(out, nout, sizeof(int32_t), by_freq_asc);
+    double swap_cost = 2 * (cfg.mig_overhead + copy_ns());
+    double gain = cfg.lat_remote - cfg.lat_local;
+    for (long k = 0; k < nin; k++) {
+        int fill = occupancy < capacity;
+        if (!fill && k >= nout) break;
+        long f_out = fill ? 0 : freq[out[k]];
+        double cost = fill ? swap_cost / 2 : swap_cost;
+        if ((double)(freq[in[k]] - f_out) * gain <= cost) break;
+        if (!fill) {
+            int32_t v = out[k];
+            lru_remove(v);
+            tier[v] = REMOTE;
+            occupancy--;
+            enqueue_copy(v, 0);
+        }
+        promote(in[k]);
+    }
 }
 
 int main(int argc, char **argv)
@@ -356,6 +455,20 @@ int main(int argc, char **argv)
         usage_error("out of memory");
     for (long p = 0; p < npages; p++)
         prev[p] = next[p] = -1;
+    if (is("rate")) {
+        stamps = calloc((size_t)npages * RATE_K, sizeof(uint32_t));
+        nstamps = calloc(npages, 1);
+        if (!stamps || !nstamps)
+            usage_error("out of memory");
+    }
+    int32_t *w_in = NULL, *w_out = NULL;
+    if (is("window")) {
+        freq = calloc(npages, sizeof(long));
+        w_in = malloc(sizeof(int32_t) * npages);
+        w_out = malloc(sizeof(int32_t) * npages);
+        if (!freq || !w_in || !w_out)
+            usage_error("out of memory");
+    }
 
     if (is("oracle")) {
         /* Offline best static placement: the most-accessed pages of the whole trace. */
@@ -383,16 +496,23 @@ int main(int argc, char **argv)
         if (i > 0 && i % cfg.epoch == 0)
             for (long q = 0; q < npages; q++)
                 count[q] *= 0.5;
-        count[p] += 1;
+        /* The policy sees one access in `sample`; a seen access counts for `sample`. */
+        int seen = cfg.sample == 1 || rng_next() % (uint64_t)cfg.sample == 0;
+        if (seen) {
+            count[p] += (double)cfg.sample;
+            if (stamps) record_stamp(p, i);
+        }
 
         now += cfg.gap;
         drain_to(now);
         double start = now;
+        if (w_in && i % cfg.phase_len == 0)
+            window_oracle(i, lines_per_page, w_in, w_out);   /* migration overhead lands on this access */
 
         /* First touch places a page locally while there is room (all policies except oracle). */
         if (!touched[p]) {
             touched[p] = 1;
-            if (!is("oracle") && tier[p] == REMOTE && occupancy < capacity) {
+            if (!is("oracle") && !is("window") && tier[p] == REMOTE && occupancy < capacity) {
                 tier[p] = LOCAL;
                 occupancy++;
                 lru_push_front(p);
@@ -419,8 +539,8 @@ int main(int argc, char **argv)
             remote_hits++;
         }
         now += lat;
-        if (tier[p] == REMOTE || tier[p] == PROMOTING)
-            on_remote_access(p);
+        if ((tier[p] == REMOTE || tier[p] == PROMOTING) && (seen || is("touch")))
+            on_remote_access(p, i);
         lat = now - start;                 /* includes any migration overhead this access triggered */
 
         lat_sum += lat;
@@ -457,11 +577,11 @@ int main(int argc, char **argv)
     printf("{\"workload\":\"%s\",\"policy\":\"%s\",\"seed\":%llu,\"accesses\":%ld,"
            "\"footprint_mib\":%ld,\"local_frac\":%g,\"page_kib\":%ld,\"lat_local\":%g,\"lat_remote\":%g,"
            "\"gap\":%g,\"link_gbs\":%g,\"mig_gbs\":%g,\"mig_overhead\":%g,\"epoch\":%ld,\"threshold\":%g,"
-           "\"hysteresis\":%g,\"backlog_limit\":%g,\"phase_len\":%ld,\"zipf\":%g,\"write_frac\":%g,",
+           "\"hysteresis\":%g,\"backlog_limit\":%g,\"phase_len\":%ld,\"zipf\":%g,\"write_frac\":%g,\"sample\":%ld,\"horizon\":%g,",
            cfg.workload, cfg.policy, (unsigned long long)cfg.seed, cfg.accesses, cfg.footprint_mib,
            cfg.local_frac, cfg.page_kib, cfg.lat_local, cfg.lat_remote, cfg.gap, cfg.link_gbs, cfg.mig_gbs,
            cfg.mig_overhead, cfg.epoch, cfg.threshold, cfg.hysteresis, cfg.backlog_limit, cfg.phase_len,
-           cfg.zipf, cfg.write_frac);
+           cfg.zipf, cfg.write_frac, cfg.sample, cfg.horizon);
     printf("\"pages\":%ld,\"capacity\":%ld,\"time_ns\":%.3f,\"throughput_macc_s\":%.4f,"
            "\"local_fraction\":%.6f,\"local_hits\":%ld,\"remote_hits\":%ld,\"writes\":%ld,"
            "\"promotions\":%ld,\"demotions\":%ld,\"migration_bytes\":%.0f,\"overhead_ns\":%.1f,"

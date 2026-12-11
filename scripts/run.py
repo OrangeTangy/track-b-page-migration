@@ -4,6 +4,7 @@
     python scripts/run.py test       correctness checks against closed-form answers
     python scripts/run.py collect    run every experiment, write data/raw.jsonl
     python scripts/run.py analyze    tables (results/RESULTS.md) and figures (figures/*.svg)
+    python scripts/run.py followup   follow-up study: data/followup.jsonl, results/FOLLOWUP.md
     python scripts/run.py all        all of the above
 """
 
@@ -43,6 +44,33 @@ LABEL = {
     "count16": "access count (threshold 16)",
     "cost": "cost-aware",
     "ideal": "all local (bound)",
+}
+# Follow-up study (docs/followup-plan.md). The original study above is unchanged.
+FOLLOW_RAW = HERE / "data" / "followup.jsonl"
+FVARIANTS = {
+    "none": dict(policy="none"),
+    "oracle": dict(policy="oracle"),
+    "window": dict(policy="window"),
+    # Added after the per-phase oracle lost to the static one (not in the plan):
+    # the same oracle with free, instant moves, to separate knowing from paying.
+    "window_free": dict(policy="window", mig_overhead=0, mig_gbs=1000000),
+    "count16": dict(policy="count", threshold=16),
+    "cost": dict(policy="cost"),
+    "rate": dict(policy="rate"),
+}
+FLABEL = dict(LABEL, window="per-phase oracle", window_free="per-phase oracle, free moves (bound)",
+              rate="rate-aware cost (new)")
+FMAIN = ["none", "oracle", "window", "window_free", "count16", "cost", "rate"]
+FSWEEP = ["none", "oracle", "window", "count16", "cost", "rate"]
+FSAMPLE = ["count", "count16", "cost", "rate"]
+SAMPLES = [1, 4, 16, 64, 256]
+SWEEPS = {
+    "local_frac": [0.0625, 0.125, 0.25, 0.5, 0.75],
+    "lat_remote": [170, 250, 400, 600],
+    "mig_overhead": [500, 2000, 8000, 32000],
+    "mig_gbs": [1, 2, 8, 32],
+    "phase_len": [10000, 50000, 200000, 500000, 2000000],
+    "page_kib": [4, 64, 2048],
 }
 METRICS = ["throughput_macc_s", "local_fraction", "promotions", "migration_bytes",
            "mean_ns", "p95_ns", "p99_ns", "p999_ns", "link_util"]
@@ -121,6 +149,34 @@ def test():
 
     bad = subprocess.run([str(EXE), "--policy", "nonsense"], capture_output=True)
     check("an unknown policy name is rejected", bad.returncode == 2)
+
+    # ---- follow-up additions
+    for pol in ("count", "cost", "rate"):
+        a = sim(workload="phase", policy=pol, **small)
+        b = sim(workload="phase", policy=pol, sample=1, **small)
+        check(f"{pol}: --sample 1 reproduces the unsampled run exactly", a == b)
+    for name, opts in [("rate", dict(policy="rate")), ("window", dict(policy="window")),
+                       ("cost sampled 1/16", dict(policy="cost", sample=16)),
+                       ("rate sampled 1/16", dict(policy="rate", sample=16))]:
+        r = sim(workload="phase", **opts, **small)
+        total = r["accesses"] * (r["gap"] + r["mean_ns"])
+        check(f"{name}: time and traffic conservation",
+              abs(r["time_ns"] - total) / total < 1e-6 and
+              r["migration_bytes"] == (r["promotions"] + r["demotions"]) * r["page_kib"] * 1024)
+    o = sim(workload="stable", policy="oracle", **small)
+    w = sim(workload="stable", policy="window", phase_len=small["accesses"], **small)
+    check("per-phase oracle with one window equals the static oracle",
+          (w["local_hits"], w["time_ns"], w["promotions"]) == (o["local_hits"], o["time_ns"], 0))
+    # the small trace is shorter than one default phase, so use 4 phases of 100,000 accesses
+    w = sim(workload="phase", phase_len=100000, **FVARIANTS["window_free"], **small)
+    o = sim(workload="phase", phase_len=100000, policy="oracle", **small)
+    check("per-phase oracle with free moves hits local more often than the static oracle (phase)",
+          w["local_fraction"] > o["local_fraction"], f"{w['local_fraction']:.3f} vs {o['local_fraction']:.3f}")
+    r = sim(workload="scan", policy="rate", **small)
+    check("rate estimate reacts inside a 64-access burst (scan: > 90% local)",
+          r["local_fraction"] > 0.9, f"{r['local_fraction']:.3f}")
+    bad = subprocess.run([str(EXE), "--sample", "0"], capture_output=True)
+    check("a zero sampling period is rejected", bad.returncode == 2)
 
     failed = [name for name, ok in checks if not ok]
     print(f"{len(checks) - len(failed)}/{len(checks)} checks passed")
@@ -291,10 +347,125 @@ def analyze():
     print("wrote results/RESULTS.md and figures/")
 
 
+# ---------------------------------------------------------------- follow-up study
+
+def followup_jobs():
+    for w, var, seed in itertools.product(["stable", "phase", "uniform", "scan"], FMAIN, SEEDS):
+        yield "main", w, var, dict(workload=w, seed=seed, **FVARIANTS[var])
+    for key, values in SWEEPS.items():
+        for v, var, seed in itertools.product(values, FSWEEP, SEEDS):
+            yield key, v, var, dict(workload="phase", seed=seed, **FVARIANTS[var], **{key: v})
+    for s, var, seed in itertools.product(SAMPLES, FSAMPLE, SEEDS):
+        opts = dict(VARIANTS[var]) if var in VARIANTS else dict(FVARIANTS[var])
+        yield "sample", s, var, dict(workload="phase", seed=seed, sample=s, **opts)
+
+
+def run_jobs(jobs, path):
+    print(f"{len(jobs)} runs")
+
+    def one(job):
+        exp, value, var, opts = job
+        row = sim(**opts)
+        row["experiment"], row["swept"], row["variant"] = exp, value, var
+        return row
+
+    with ThreadPoolExecutor(max_workers=max(1, (os.cpu_count() or 2) - 1)) as pool:
+        rows = list(pool.map(one, jobs))
+    path.parent.mkdir(exist_ok=True)
+    path.write_text("".join(json.dumps(r, sort_keys=True) + "\n" for r in rows))
+    print("wrote", path.relative_to(HERE), len(rows), "rows")
+
+
+def followup():
+    run_jobs(list(followup_jobs()), FOLLOW_RAW)
+    rows = [json.loads(line) for line in FOLLOW_RAW.read_text().splitlines()]
+    out = ["# Follow-up results (generated by `scripts/run.py followup`)\n",
+           "Plan and predictions, written before these runs: [docs/followup-plan.md](../docs/followup-plan.md). "
+           "Medians over 3 seeds; [min-max] across seeds. Throughput is million accesses per second of "
+           "simulated time; speedup is against static first-touch placement.\n"]
+    main = group(rows, "main", ["workload", "variant"])
+    for w in ["stable", "phase", "uniform", "scan"]:
+        base = med(main[(w, "none")], "throughput_macc_s")
+        out.append(f"\n## Workload: {w}\n")
+        out.append("| Policy | Throughput (M acc/s) | Speedup | Local hits | Pages promoted | "
+                   "Migration traffic (MiB) | Mean ns | p99 ns | p99.9 ns |")
+        out.append("|---|---:|---:|---:|---:|---:|---:|---:|---:|")
+        for var in FMAIN:
+            rs = main[(w, var)]
+            t, lo, hi = spread(rs, "throughput_macc_s")
+            out.append(f"| {FLABEL[var]} | {fmt(t, 3)} [{fmt(lo, 3)}-{fmt(hi, 3)}] | {t / base:.2f}x | "
+                       f"{med(rs, 'local_fraction'):.1%} | {med(rs, 'promotions'):,.0f} | "
+                       f"{med(rs, 'migration_bytes') / 2**20:,.0f} | {med(rs, 'mean_ns'):.0f} | "
+                       f"{med(rs, 'p99_ns'):.0f} | {med(rs, 'p999_ns'):.0f} |")
+
+    series = []
+    for w in ["stable", "phase", "uniform", "scan"]:
+        series.append((w, [(i + 1, *spread(main[(w, v)], "throughput_macc_s")) for i, v in enumerate(FMAIN)]))
+    charts.plot(HERE / "figures" / "followup-main.svg", "Follow-up: throughput by policy and workload",
+                "Policy: " + ", ".join(f"{i + 1}={FLABEL[v]}" for i, v in enumerate(FMAIN)),
+                "Throughput (million accesses / s)", series,
+                subtitle="Simulated | medians of 3 seeds; whiskers = seed min-max",
+                points_only=tuple(["stable", "phase", "uniform", "scan"]))
+
+    info = {
+        "local_frac": ("Local capacity as a fraction of the footprint", False),
+        "lat_remote": ("Remote latency (ns)", False),
+        "mig_overhead": ("Software cost per migration (ns)", True),
+        "mig_gbs": ("Migration copy bandwidth (GB/s)", True),
+        "phase_len": ("Accesses per phase (how long a hot set lasts)", True),
+        "page_kib": ("Page size (KiB)", True),
+    }
+    worst = {}
+    for key, (xlabel, logx) in info.items():
+        g = group(rows, key, ["swept", "variant"])
+        values = sorted({k[0] for k in g})
+        out.append(f"\n## Sensitivity: {xlabel} (phase workload)\n")
+        out.append("| " + xlabel + " | " + " | ".join(FLABEL[v] for v in FSWEEP) + " | rate vs static |")
+        out.append("|---:|" + "---:|" * (len(FSWEEP) + 1))
+        for v in values:
+            cells = [fmt(med(g[(v, var)], "throughput_macc_s"), 3) for var in FSWEEP]
+            ratio = med(g[(v, "rate")], "throughput_macc_s") / med(g[(v, "none")], "throughput_macc_s")
+            for var in ("cost", "rate"):
+                r = med(g[(v, var)], "throughput_macc_s") / med(g[(v, "none")], "throughput_macc_s")
+                worst[var] = min(worst.get(var, (9, None)), (r, f"{key}={v:g}"))
+            out.append(f"| {v:g} | " + " | ".join(cells) + f" | {ratio:.2f}x |")
+        charts.plot(HERE / "figures" / f"followup-sweep-{key}.svg", f"Follow-up: throughput vs {xlabel.lower()}",
+                    xlabel, "Throughput (million accesses / s)",
+                    [(FLABEL[var], [(v, *spread(g[(v, var)], "throughput_macc_s")) for v in values])
+                     for var in FSWEEP], logx=logx,
+                    subtitle="Simulated, phase workload | medians of 3 seeds; whiskers = seed min-max")
+    out.append("\nWorst ratio to static across all sweep points: " + ", ".join(
+        f"{FLABEL[v]} {r:.2f}x ({where})" for v, (r, where) in worst.items()) + ".\n")
+
+    g = group(rows, "sample", ["swept", "variant"])
+    base = med(main[("phase", "none")], "throughput_macc_s")
+    out.append("\n## Sampled access counts (phase workload)\n")
+    out.append(f"Each access is seen with probability 1/S. Static first touch runs at {fmt(base, 3)} "
+               "and does not depend on S.\n")
+    out.append("| S | " + " | ".join(f"{LABEL.get(v, FLABEL.get(v))}" for v in FSAMPLE) +
+               " | Pages promoted (" + " / ".join(FSAMPLE) + ") |")
+    out.append("|---:|" + "---:|" * (len(FSAMPLE) + 1))
+    for sv in SAMPLES:
+        cells = [f"{fmt(med(g[(sv, v)], 'throughput_macc_s'), 3)} ({med(g[(sv, v)], 'throughput_macc_s') / base:.2f}x)"
+                 for v in FSAMPLE]
+        promo = " / ".join(f"{med(g[(sv, v)], 'promotions'):,.0f}" for v in FSAMPLE)
+        out.append(f"| {sv} | " + " | ".join(cells) + f" | {promo} |")
+    series = [(FLABEL.get(v, LABEL.get(v)), [(sv, *spread(g[(sv, v)], "throughput_macc_s")) for sv in SAMPLES])
+              for v in FSAMPLE]
+    series.append(("static (first touch)", [(sv, base, base, base) for sv in SAMPLES]))
+    charts.plot(HERE / "figures" / "followup-sample.svg", "Follow-up: throughput vs sampling period",
+                "Sampling period S (policy sees 1 access in S)", "Throughput (million accesses / s)",
+                series, logx=True,
+                subtitle="Simulated, phase workload | medians of 3 seeds; whiskers = seed min-max")
+
+    (HERE / "results" / "FOLLOWUP.md").write_text("\n".join(out) + "\n", encoding="utf-8")
+    print("wrote results/FOLLOWUP.md and figures/followup-*.svg")
+
+
 if __name__ == "__main__":
     step = sys.argv[1] if len(sys.argv) > 1 else "all"
     steps = {"build": [build], "test": [test], "collect": [collect], "analyze": [analyze],
-             "all": [build, test, collect, analyze]}
+             "followup": [followup], "all": [build, test, collect, analyze, followup]}
     if step not in steps:
         sys.exit(__doc__)
     for fn in steps[step]:

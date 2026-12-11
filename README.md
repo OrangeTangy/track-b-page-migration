@@ -60,6 +60,8 @@ On the phase workload, the main case:
 6. **Big pages hurt placement.** With 2 MiB pages, hot and cold data share the same page, so even perfect placement gains only 7% instead of 34%.
 7. **My rule has a blind spot: streaming.** On a single pass through memory it was 14% slower than never moving. It only realises a page is busy near the end of the page's burst of use, and pays for the move just as the page goes cold.
 
+**Follow-up study (section 11).** A rate-aware version of my rule fixes the streaming blind spot (0.86x to 1.23x) and is the fastest online rule on phase (1.24x). But it loses the safety property: it drops below never-moving when hot sets are short-lived (0.91x) or pages are 2 MiB (0.86x). Under sampled counts, count-threshold rules break exactly when the sampling period reaches their threshold, while the cost-based rules barely notice. An oracle that knows each phase's hot set in advance, but must pay for its moves, still loses to the static oracle (1.27x vs 1.34x). Knowing the future is worth 1.47x only if moves are free.
+
 ## My assumptions vs what I found
 
 These are the assumptions the project's design rested on, or that the class projects suggested. They were not written down as separate predictions before the runs, so read this as a check of the design, not a pre-registered test.
@@ -242,22 +244,21 @@ All five follow from the slide's rule. Migration hurts whenever the future acces
 
 ## 8. Next steps
 
-The limits of the model are listed under "My assumptions vs what I found" above. The most useful next steps:
+The limits of the model are listed under "My assumptions vs what I found" above. Three of the four next steps planned here were done in the follow-up study (section 11): the streaming fix, sampled counts and a per-phase oracle. What remains:
 
 - **Replay real programs.** Run real miss traces (for example from Intel PIN or gem5) through the same simulator, instead of synthetic patterns.
-- **Fix the streaming blind spot.** Let the cost-aware rule use how fast a page's count is rising, not just its value, so it can act early on streams.
-- **Add overlapping misses and sampled counts.** These would make the model closer to real hardware and real kernels.
-- **Compare against a stronger oracle.** A dynamic oracle, one that knows when each phase starts, would beat perfect static placement. No online rule reached even the static one here.
+- **Add overlapping misses.** The model still issues one access at a time.
+- **Bound the rate estimate.** The follow-up's rate-aware rule assumes a page keeps its current rate for 100,000 accesses. Learning that horizon online, for example from how long recent hot pages stayed hot, should recover the safety property it lost.
 
 ## 9. Reproduce
 
-Requirements: Python 3 and GCC with `gcc` on the PATH. We used GCC 16.2 from w64devkit on Windows 11. Nothing else is needed: the figures come from the repo's own dependency-free plotter, `common/charts.py`.
+Requirements: Python 3 and a C compiler as `gcc` on the PATH. We used GCC 16.2 from w64devkit on Windows 11 for the original study, and Apple clang (as `gcc`) on macOS for the follow-up. Nothing else is needed: the figures come from a small dependency-free plotter, `scripts/charts.py`.
 
 ```text
 python scripts/run.py all
 ```
 
-This builds the simulator, runs the 24 checks, runs all 495 experiments (about 30 s on 6 cores) and regenerates [results/RESULTS.md](results/RESULTS.md) and [figures/](figures/). Every run is deterministic for a given seed, so the regenerated files should match the committed ones exactly. A single run looks like:
+This builds the simulator, runs the 35 checks, runs the 495 original experiments and the 594 follow-up experiments (about 75 s on 8 cores), and regenerates [results/RESULTS.md](results/RESULTS.md), [results/FOLLOWUP.md](results/FOLLOWUP.md) and [figures/](figures/). Every run is deterministic for a given seed. The original 495 runs give identical numbers on Windows/GCC and macOS/clang, so the regenerated files should match the committed ones exactly. A single run looks like:
 
 ```text
 build/pagesim --workload phase --policy cost --mig-overhead 8000
@@ -268,14 +269,66 @@ It prints one JSON line containing every setting and metric.
 ## 10. Files
 
 ```text
-src/pagesim.c        the simulator (trace generator, tiers, migration engine, policies, self-checks)
-scripts/run.py       build, tests, experiment list, analysis and figures
-data/raw.jsonl       every run: settings + metrics (495 lines)
-results/RESULTS.md   all generated tables
-figures/*.svg        throughput plots for the main comparison, each sweep and each tuning knob
-AI-USE.md            how AI tools were used for this project
+src/pagesim.c          the simulator (trace generator, tiers, migration engine, policies, self-checks)
+scripts/run.py         build, tests, experiment list, analysis and figures
+scripts/charts.py      dependency-free SVG plotter
+data/raw.jsonl         every original run: settings + metrics (495 lines)
+data/followup.jsonl    every follow-up run (594 lines)
+results/RESULTS.md     original study tables
+results/FOLLOWUP.md    follow-up study tables
+docs/followup-plan.md  follow-up plan and predictions, committed before the runs
+figures/*.svg          throughput plots; followup-*.svg are the follow-up study
+AI-USE.md              how AI tools were used for this project
 ```
+
+## 11. Follow-up study: faster reactions, sampled counts and a per-phase oracle
+
+The plan and nine predictions were written and committed before any of these runs: [docs/followup-plan.md](docs/followup-plan.md). Full tables: [results/FOLLOWUP.md](results/FOLLOWUP.md). Raw data: [data/followup.jsonl](data/followup.jsonl) (594 runs). The original study's runs and numbers are unchanged.
+
+### What was added
+
+- **Rate-aware cost rule (`--policy rate`).** Same break-even test and the same settings as my cost-aware rule, but it estimates the future uses N as the larger of the decayed count and *recent rate x 100,000 accesses*. The rate comes from how quickly the page's last 4 accesses arrived. A page touched 4 times in a row is moved at its 4th access.
+- **Sampled counts (`--sample S`).** The policy sees each access with probability 1/S, and a seen access counts for S, as with PEBS-style sampling. Count- and cost-based policies can only act on a seen access. Sampling is free in the model, so it can only hurt.
+- **Per-phase oracle (`--policy window`).** At every phase boundary it knows the next phase's per-page counts. It swaps a hot remote page for the coldest local page when the known gain pays for both copies, and it pays the same migration costs as every other policy. After it lost to the static oracle, I added a free-moves variant of it (not in the plan) to measure what knowing the future is worth on its own.
+
+### Results
+
+![Follow-up: throughput by policy and workload](figures/followup-main.svg)
+
+| Speedup over static | stable | phase | uniform | scan |
+|---|---:|---:|---:|---:|
+| static oracle | 1.04x | 1.34x | 1.02x | 1.00x |
+| per-phase oracle (pays for moves) | 1.03x | 1.27x | 1.01x | 1.26x |
+| per-phase oracle, free moves (bound) | 1.05x | 1.47x | 1.07x | 1.68x |
+| access count, threshold 16 | 1.00x | 1.23x | 1.00x | 1.12x |
+| cost-aware | 1.00x | 1.20x | 1.00x | 0.86x |
+| **rate-aware cost (new)** | 1.00x | **1.24x** | 1.00x | **1.23x** |
+
+### Predictions vs results
+
+| # | Prediction | Result | Held? |
+|---|---|---|---|
+| P1 | Rate rule fixes streaming: at least 1.15x on scan | 1.23x (cost-aware was 0.86x). It now moves each page at its 4th access and serves 95% of accesses locally. | **Yes** |
+| P2 | Within 5% of cost-aware on stable and phase | Stable identical. Phase 3% *faster* (5.44 vs 5.28), the best online rule at default costs. | Yes |
+| P3 | At or above 0.97x on uniform | 1.00x. It made 205 moves out of 4 M accesses, from chance clusters. | Yes |
+| P4 | Never below static in any phase sweep | **0.91x** with 10,000-access phases and **0.86x** with 2 MiB pages. Cost-aware's worst was 1.03x. | **No** |
+| P5 | Under sampling, count 16 falls below static at S = 64 | It falls to 0.99x at S = 16, where one sample (worth 16) is enough to cross its threshold. Count 4 falls to 0.66x at S = 4, for the same reason. At S = 64 both recover to 1.14x. | Partly: right mechanism, wrong S |
+| P6 | Rate rule degrades least under sampling | Best or tied at every S: 1.24x at S = 1, 1.16x at S = 64. Cost-aware barely moved either (1.20x to 1.14x). | Yes |
+| P7 | Per-phase oracle at least 1.45x on phase | 1.27x, below the static oracle's 1.34x. With free moves: 1.47x. | **No** |
+| P8 | Online rules close well under 70% of the static-to-per-phase-oracle gap | The rate rule closes 88% of it, because the paying oracle is weaker than expected. Against the free-moves bound it closes 51%. | No |
+| P9 | On stable, per-phase oracle within 2% of static oracle | 1.1% below it | Yes |
+
+### What this shows
+
+1. **Reacting faster fixes the blind spot but costs the safety property.** The rate rule is right on streams and slightly better on phase. But "recent rate x 100,000 accesses" overestimates N whenever hot sets are short-lived. With 10,000-access phases it made 65,130 moves, against cost-aware's 4,352, and 260 ms of the run went to migration overhead. With 2 MiB pages, every page looks busy, and its 1,378 moves of 2 MiB each keep the link full, so ordinary remote accesses wait behind copies. This is the class rule's failure again: the expected N never arrives. Cost-aware is slow because it waits for evidence, and that same waiting is what keeps it safe.
+2. **Sampling breaks threshold rules at one specific setting.** A count threshold T plus sampling period S fails when S is about T, because one sample of a cold page is then enough to move it. Count 16 fell from 1.23x to 0.99x at S = 16. At larger S the rules recover, because sampling also limits how often anyone can decide anything. At S = 256 all four rules made exactly the same 5,952 moves. Rules built on the cost formula hardly noticed sampling up to S = 16. So a kernel that samples should not use a fixed count threshold near its sampling period.
+3. **Knowing the future is not enough if moves cost money.** The per-phase oracle knows every phase's hot set before it starts, yet at 25% local capacity it lost to the static oracle (1.27x vs 1.34x). Two things cost it: (a) local memory is big enough to hold the hottest pages of *every* phase at once, so the static oracle never needs to move anything; (b) at each boundary the oracle pays for hundreds of moves at once, and the newly hot pages stay remote until their copies finish. It wins only where moving is cheap or necessary: small local tiers (6.25%: 5.26 vs 5.19), 600 ns remote memory, 64 KiB and 2 MiB pages, and scans. With free moves it reaches 1.47x, so on phase about half of the possible gain is lost to the cost of migration itself, not to not knowing the future.
+4. **Practical rule.** In this model, the safest online rule is still the plain cost-aware one (never below 1.03x across all sweeps). The fastest is the rate-aware one, and it is only safe if the horizon it assumes is bounded by how long hot pages actually stay hot.
+
+### Limits
+
+Everything in "My assumptions vs what I found" still applies. In addition, the rate rule's 100,000-access horizon and K = 4 were fixed in advance and not tuned. Sampling is modelled as free, and real sampling has a cost. The per-phase oracle is greedy over one phase at a time, so it is not the best possible offline schedule. It is a bound on rules that know only the next phase.
 
 ## AI use
 
-Claude Code (Anthropic) wrote the simulator, the scripts and tests, ran the experiments and drafted this README. Details, and what was checked: [AI-USE.md](AI-USE.md).
+Claude Code (Anthropic) wrote the simulator, the scripts and tests, ran the experiments (the original study and the follow-up) and drafted this README. Details, and what was checked: [AI-USE.md](AI-USE.md).
