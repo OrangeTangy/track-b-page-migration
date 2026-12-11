@@ -48,13 +48,14 @@ On the phase workload, the main case:
 
 ## 2. Related work
 
-- **Linux NUMA balancing (AutoNUMA).** Periodically unmaps pages so the next access takes a "hint fault", then migrates the page toward the CPU that touched it. That is close to my promote-on-touch policy, which is why real kernels rate-limit it.
-- **Thermostat** (Agarwal and Wenisch, ASPLOS 2017). Places cold data in slow memory using huge pages, sampling to estimate how much slowdown a page would cause.
-- **Nimble** (Yan et al., ASPLOS 2019). Makes the migration mechanism cheaper (parallel and concurrent copies, exchanging pages instead of two moves). My `mig_overhead` and `mig_gbs` sweeps show why that matters.
-- **HeMem** (Raybuck et al., SOSP 2021). Samples memory accesses with hardware counters, classifies pages as hot or cold by count, and migrates asynchronously. My access-count policy is a simplified version of that idea.
-- **TPP** (Maruf et al., ASPLOS 2023). Meta's CXL tiering for Linux: demotes cold pages early to keep room free in local memory, and promotes hot pages from CXL carefully to avoid ping-pong.
-- **Pond** (Li et al., ASPLOS 2023). CXL memory pooling for cloud servers. It measures the extra latency of pooled memory and keeps latency-sensitive data local.
-- **Memtis** (Lee et al., SOSP 2023). Picks the hot/cold threshold dynamically from a histogram, and splits huge pages whose 4 KiB pieces differ in hotness. That is exactly the effect behind my page-size result (section 6).
+- **Linux NUMA balancing (AutoNUMA)** [1]. Periodically unmaps pages so the next access takes a "hint fault", then migrates the page toward the CPU that touched it. That is close to my promote-on-touch policy, which is why real kernels rate-limit it.
+- **Thermostat** (Agarwal and Wenisch, ASPLOS 2017) [2]. An application-transparent, huge-page-aware mechanism that moves rarely used data to cheaper, slower memory, keeping each application's slowdown under a limit the operator sets.
+- **Nimble** (Yan et al., ASPLOS 2019) [3]. Makes the migration mechanism cheaper: huge-page migration, multi-threaded and concurrent copies, and exchanging two pages instead of two one-way moves. Together these raise raw migration throughput by over 15x. My `mig_overhead` and `mig_gbs` sweeps show why that matters.
+- **HeMem** (Raybuck et al., SOSP 2021) [4]. Samples memory accesses with hardware counters instead of scanning page-table access bits, classifies pages as hot or cold by count, and migrates asynchronously in batches. My access-count policy is a simplified version of that idea.
+- **TPP** (Maruf et al., ASPLOS 2023) [5]. Meta's CXL tiering for Linux, largely merged upstream in v5.18: demotes cold pages early to keep room free in local memory, and promotes hot pages from CXL carefully to avoid ping-pong.
+- **Pond** (Li et al., ASPLOS 2023) [6]. CXL memory pooling for cloud servers. CXL memory adds roughly 70-90 ns over local DRAM, about 2x, so Pond predicts which VMs can tolerate pooled memory and keeps the rest local.
+- **Memtis** (Lee et al., SOSP 2023) [7]. Picks the hot/cold threshold dynamically from a histogram, and splits huge pages whose 4 KiB pieces differ in hotness. That is exactly the effect behind my page-size result (section 6).
+- **Real CXL devices** (Sun et al., MICRO 2023) [8]. Measured three real CXL memory devices on a CXL-ready Xeon and found that emulating CXL with a remote NUMA node misstates both its latency and its bandwidth. That is a reason to sweep the remote-tier costs here instead of trusting one value.
 
 **The gap.** These systems each bundle a mechanism, a hotness estimate and a promotion rule, and each is evaluated on its own hardware and workloads, so it is hard to tell which part of a policy causes a win or a loss. None of them isolates the break-even decision from class and asks, under controlled and swept costs, *when* that decision pays off and when it backfires. That is the gap this project addresses.
 
@@ -64,12 +65,7 @@ My simulator does not reproduce any of these systems. It isolates the one decisi
 
 ## 3. Method
 
-```text
-   program --(one memory access at a time)--> page is local?  yes: 122 ns
-                                                              no:  250 ns + link time
-   policy watches the accesses and decides which pages to move;
-   each move = 2 us of OS work (paid by the program) + a 4 KiB copy on the link
-```
+![The simulated system](../figures/system-diagram.svg)
 
 - **What I built:** a simulator in C (`src/pagesim.c`). It feeds a stream of 4 million memory accesses through a two-tier memory and adds up the time.
 - **What it compares:** six placement rules (policies):
@@ -84,7 +80,7 @@ My simulator does not reproduce any of these systems. It isolates the one decisi
   - **uniform:** no page is hotter than another.
   - **scan:** one pass straight through memory.
 - **How the costs are set:** the fast-memory latency is the 122 ns we measured on our Ryzen in class project 2. The other costs are estimates, so each one is swept over a wide range instead of trusted.
-- **How it is checked:** 24 automated checks against answers known in advance. The simulator also refuses to report a run if its own bookkeeping doesn't add up.
+- **How it is checked:** 35 automated checks against answers known in advance (24 for the original study, 11 for the follow-up), plus 27 checks on the committed data (section 4). The simulator also refuses to report a run if its own bookkeeping doesn't add up.
 
 ### The simulator (`src/pagesim.c`)
 
@@ -103,11 +99,11 @@ After every run the simulator checks its own bookkeeping. Local plus remote acce
 | Parameter | Default | Why | Swept |
 |---|---:|---|---|
 | Local latency | 122 ns | Measured on our Ryzen 5 5500 (class project 2, random chain at 64 MiB) | fixed |
-| Remote latency | 250 ns | About 2x local, in the range published for CXL expanders | 170-600 ns |
+| Remote latency | 250 ns | About 2x local; Pond [6] estimates CXL adds 70-90 ns (about 2x) over local DRAM. Assumed, so swept from a fast device to a slow remote one | 170-600 ns |
 | Compute gap per access | 20 ns | A memory-bound program | fixed |
-| Link bandwidth (demand) | 32 GB/s | About one direction of a PCIe 5.0 x8 link | fixed |
-| Copy bandwidth | 8 GB/s | The share of the link the kernel gives background copies | 1-32 GB/s |
-| Software cost per migration | 2 µs | Page-table update + TLB shootdown; reported in the µs range | 0.5-32 µs |
+| Link bandwidth (demand) | 32 GB/s | One direction of a PCIe 5.0 x8 link (32 GT/s x 8 lanes), the physical layer CXL uses | fixed |
+| Copy bandwidth | 8 GB/s | Assumed: the share of the link the kernel gives background copies (Nimble [3] shows this depends heavily on the copy mechanism) | 1-32 GB/s |
+| Software cost per migration | 2 µs | Assumed: page-table update + TLB shootdown, in the microsecond range; Nimble [3] and HeMem [4] both target this cost | 0.5-32 µs |
 | Footprint | 256 MiB (65,536 pages) | Large enough for 4 M accesses, small enough to run in a second | fixed |
 | Local capacity | 25% of footprint | A 1:3 local:remote split | 6.25-75% |
 | Page size | 4 KiB | The base page | 4 KiB, 64 KiB, 2 MiB |
@@ -141,7 +137,7 @@ All parameters of the cost-aware policy were set before any results existed (hys
 
 ## 4. Validation: is the simulator right?
 
-`python scripts/run.py test` runs 24 checks against answers known in advance. All pass.
+`python scripts/run.py test` runs 35 checks against answers known in advance, and all pass. The 24 checks written for the original study are:
 
 - With everything local, every access costs exactly 122 ns. With nothing local, every access costs exactly 250 + 2 ns (latency plus link time).
 - With uniform traffic and a fraction f of memory local, the hit rate is close to f, and the mean latency equals `hit x L_local + miss x L_remote` exactly.
@@ -154,7 +150,7 @@ All parameters of the cost-aware policy were set before any results existed (hys
 Beyond these simulator checks:
 
 - **Follow-up checks (11 more, 35 in total).** `--sample 1` reproduces an unsampled run exactly; a per-phase oracle with a single window reproduces the static oracle exactly; the new rules obey the same time and traffic conservation; a zero sampling period is rejected. Code: [tests/test_pagesim.py](../tests/test_pagesim.py).
-- **Data validation (26 checks).** [tests/validate_data.py](../tests/validate_data.py) checks the committed data without rerunning anything: every planned run is present exactly once per seed (495 + 594), every row satisfies the accounting identities, the CSV copies match, and every headline number quoted in this report is recomputed from the raw data.
+- **Data validation (27 checks).** [tests/validate_data.py](../tests/validate_data.py) checks the committed data without rerunning anything: every planned run is present exactly once per seed (495 + 594), every row satisfies the accounting identities, the CSV copies match, and every headline number quoted in this report is recomputed from the raw data.
 - **Cross-platform reproduction.** The original 495 runs were made on Windows with GCC 16.2. Rerun on macOS with Apple clang, they give byte-identical numbers.
 - **One effect found by the validator.** The per-phase oracle charges a whole batch of moves to the single access at a phase boundary, up to about 1 ms. A few such accesses (at most 7 per run) fall above the 200 µs latency histogram. The mean counts them exactly, and p99.9 is unaffected because they are far fewer than 0.1% of accesses.
 
@@ -162,7 +158,7 @@ Beyond these simulator checks:
 
 All numbers are medians of 3 seeds. The spread between seeds was under 4% in every condition (under 1.5% at the default settings), so the differences discussed here are well outside the noise. Full tables: [results/RESULTS.md](../results/RESULTS.md). Raw data, one JSON line per run (495 runs): [data/raw.jsonl](../data/raw.jsonl).
 
-![Throughput by policy and workload](../figures/main-throughput.svg)
+![Speedup over never moving, by policy and workload](../figures/main-throughput.svg)
 
 | Speedup over static | stable | phase | uniform | scan |
 |---|---:|---:|---:|---:|
@@ -236,7 +232,7 @@ The plan and nine predictions were written and committed before any of these run
 
 ### Results
 
-![Follow-up: throughput by policy and workload](../figures/followup-main.svg)
+![Follow-up: speedup over never moving, by policy and workload](../figures/followup-main.svg)
 
 | Speedup over static | stable | phase | uniform | scan |
 |---|---:|---:|---:|---:|
@@ -317,6 +313,18 @@ The ranking of the policies depends on the costs (section 6). "Move after 16 use
 - **Bound the rate estimate.** The rate-aware rule assumes a page keeps its current rate for 100,000 accesses. Learning that horizon online, for example from how long recent hot pages stayed hot, should recover the safety property it lost.
 - **Charge for sampling.** Sampling is free in the model. Adding its cost would show when sampling more often stops paying for itself.
 
+## References
+
+1. Linux kernel documentation, "numa_balancing" (automatic NUMA balancing), in *Documentation for /proc/sys/kernel/*. https://docs.kernel.org/admin-guide/sysctl/kernel.html
+2. N. Agarwal and T. F. Wenisch. "Thermostat: Application-transparent Page Management for Two-tiered Main Memory." *ASPLOS 2017*, pp. 631-644. https://doi.org/10.1145/3037697.3037706
+3. Z. Yan, D. Lustig, D. Nellans and A. Bhattacharjee. "Nimble Page Management for Tiered Memory Systems." *ASPLOS 2019*, pp. 331-345. https://doi.org/10.1145/3297858.3304024
+4. A. Raybuck, T. Stamler, W. Zhang, M. Erez and S. Peter. "HeMem: Scalable Tiered Memory Management for Big Data Applications and Real NVM." *SOSP 2021*, pp. 392-407. https://doi.org/10.1145/3477132.3483550
+5. H. A. Maruf, H. Wang, A. Dhanotia, J. Weiner, N. Agarwal, P. Bhattacharya, C. Petersen, M. Chowdhury, S. Kanaujia and P. Chauhan. "TPP: Transparent Page Placement for CXL-Enabled Tiered-Memory." *ASPLOS 2023*, pp. 742-755. https://doi.org/10.1145/3582016.3582063
+6. H. Li, D. S. Berger, L. Hsu, D. Ernst, P. Zardoshti, S. Novakovic, M. Shah, S. Rajadnya, S. Lee, I. Agarwal, M. D. Hill, M. Fontoura and R. Bianchini. "Pond: CXL-Based Memory Pooling Systems for Cloud Platforms." *ASPLOS 2023* (Distinguished Paper Award). https://www.microsoft.com/en-us/research/publication/pond-cxl-based-memory-pooling-systems-for-cloud-platforms/
+7. T. Lee, S. K. Monga, C. Min and Y. I. Eom. "MEMTIS: Efficient Memory Tiering with Dynamic Page Classification and Page Size Determination." *SOSP 2023*. https://doi.org/10.1145/3600006.3613167
+8. Y. Sun, Y. Yuan, Z. Yu, R. Kuper, I. Jeong, R. Wang, N. S. Kim, et al. "Demystifying CXL Memory with Genuine CXL-Ready Systems and Devices." *MICRO 2023*, pp. 105-121. https://doi.org/10.1145/3613424.3614256
+9. ECSE 4320/6320 lecture slides: Thread 1-3-2 (memory tiering, migration break-even rule p. 4, page size p. 5) and Thread 1-2-2 (latency under load).
+
 ## 11. Reproducibility
 
 Requirements: Python 3 (standard library only) and a C compiler available as `gcc`. We used GCC 16.2 (w64devkit) on Windows 11 for the original study, and Apple clang on macOS for the follow-up.
@@ -327,7 +335,7 @@ cd track-b-page-migration
 python scripts/run.py all
 ```
 
-This one command builds the simulator, runs the 35 correctness checks, runs all 1,089 experiments (about 75 s on 8 cores), regenerates every table and figure, and then runs the 26 data checks. Every run is deterministic for a given seed, so the regenerated files match the committed ones byte for byte. A single run:
+This one command builds the simulator, runs the 35 correctness checks, runs all 1,089 experiments (about 75 s on 8 cores), regenerates every table and figure, and then runs the 27 data checks. Every run is deterministic for a given seed, so the regenerated files match the committed ones byte for byte. A single run:
 
 ```text
 build/pagesim --workload phase --policy cost --mig-overhead 8000
@@ -345,9 +353,10 @@ It prints one JSON line with every setting and metric.
 | Generated tables | [results/RESULTS.md](../results/RESULTS.md), [results/FOLLOWUP.md](../results/FOLLOWUP.md) |
 | Figures | [figures/](../figures/) |
 | Follow-up predictions (committed before the runs) | [docs/followup-plan.md](../docs/followup-plan.md) |
+| This report and the slides as PDF (optional step: `pip install markdown`, needs Chrome) | `python scripts/build_pdf.py` → [report/report.pdf](report.pdf), [report/slides.pdf](slides.pdf) |
 
 ## 12. AI use
 
 The student chose the project, designed the prompt that defined it, wrote the use-case (workload) and settings scripts (page size, phase length), and supplied the measured 122 ns local latency. Claude Code (Anthropic) built the simulator around them, wrote the run and analysis scripts and tests, ran the experiments and verification for both studies, and drafted this report and the README. The full note is in [AI-USE.md](../AI-USE.md): which tool did what, what was checked and how, and the limits of the AI's work.
 
-> **TODO (student):** Add anything else you personally verified, modified or rejected, here and in [AI-USE.md](../AI-USE.md).
+The student also checked three results by hand against the tables: the break-even count ((2000 + 512) / (250 − 122) = 19.6 accesses), the all-local throughput (1000 / (20 + 122) ns = 7.04 M accesses/s) and the remote latency (250 + 64 / 32 = 252 ns).

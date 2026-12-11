@@ -10,12 +10,14 @@ Checks, without rerunning the simulator:
   3. CSV copies hold the same rows as the JSONL files.
   4. Every headline number quoted in report/report.md and README.md is
      recomputed from the raw data.
+  5. Every local link in the Markdown files points to a file that exists.
 Run with `python tests/validate_data.py` or `python scripts/run.py validate`.
 """
 
 import csv
 import json
 import pathlib
+import re
 import statistics
 import sys
 
@@ -114,7 +116,19 @@ def claims(orig, fol):
     check("cost-aware never below static in any follow-up phase sweep", worst >= 1.0, f"worst {worst:.3f}")
 
 
+def links():
+    bad = []
+    for md in ROOT.rglob("*.md"):
+        if "build" in md.relative_to(ROOT).parts:
+            continue
+        for target in re.findall(r"\]\(([^)#\s]+)(?:#[^)]*)?\)", md.read_text(encoding="utf-8")):
+            if not target.startswith(("http://", "https://")) and not (md.parent / target).exists():
+                bad.append(f"{md.relative_to(ROOT)} -> {target}")
+    check("all local Markdown links resolve", not bad, "; ".join(bad[:5]))
+
+
 def main():
+    links()
     orig = load(run.RAW)
     fol = load(run.FOLLOW_RAW)
     coverage(orig, list(run.experiments()), "original study")

@@ -253,19 +253,16 @@ def analyze():
                     xlabel, "Throughput (million accesses / s)", [(name, pts)], logx=True,
                     subtitle="Simulated, phase workload | medians of 3 seeds; whiskers = seed min-max")
 
-    # main comparison as grouped points: x = policy index
+    # main comparison: one row per policy, speedup over static per workload
     series = []
     for w in WORKLOADS:
-        pts = []
-        for i, pol in enumerate(POLICIES):
-            m, lo, hi = spread(main[(w, pol)], "throughput_macc_s")
-            pts.append((i + 1, m, lo, hi))
-        series.append((w, pts))
-    charts.plot(HERE / "figures" / "main-throughput.svg", "Throughput by policy and workload",
-                "Policy: " + ", ".join(f"{i + 1}={LABEL[p]}" for i, p in enumerate(POLICIES)),
-                "Throughput (million accesses / s)", series,
-                subtitle="Simulated | medians of 3 seeds; whiskers = seed min-max",
-                points_only=tuple(WORKLOADS))
+        base = med(main[(w, "none")], "throughput_macc_s")
+        series.append((w, [tuple(v / base for v in spread(main[(w, pol)], "throughput_macc_s"))
+                           for pol in POLICIES]))
+    charts.dotplot(HERE / "figures" / "main-throughput.svg", "Speedup over never moving, by policy and workload",
+                   "Simulated | medians of 3 seeds; whiskers = seed min-max; log scale",
+                   "Speedup over static first-touch placement (left of the dashed line = slower than never moving)",
+                   [LABEL[p] for p in POLICIES], series, ref_label="never move (1x)")
 
     (HERE / "results").mkdir(exist_ok=True)
     (HERE / "results" / "RESULTS.md").write_text("\n".join(out) + "\n", encoding="utf-8")
@@ -326,12 +323,12 @@ def followup():
 
     series = []
     for w in WORKLOADS:
-        series.append((w, [(i + 1, *spread(main[(w, v)], "throughput_macc_s")) for i, v in enumerate(FMAIN)]))
-    charts.plot(HERE / "figures" / "followup-main.svg", "Follow-up: throughput by policy and workload",
-                "Policy: " + ", ".join(f"{i + 1}={FLABEL[v]}" for i, v in enumerate(FMAIN)),
-                "Throughput (million accesses / s)", series,
-                subtitle="Simulated | medians of 3 seeds; whiskers = seed min-max",
-                points_only=tuple(WORKLOADS))
+        base = med(main[(w, "none")], "throughput_macc_s")
+        series.append((w, [tuple(x / base for x in spread(main[(w, v)], "throughput_macc_s")) for v in FMAIN]))
+    charts.dotplot(HERE / "figures" / "followup-main.svg", "Follow-up: speedup over never moving, by policy and workload",
+                   "Simulated | medians of 3 seeds; whiskers = seed min-max; log scale",
+                   "Speedup over static first-touch placement (left of the dashed line = slower than never moving)",
+                   [FLABEL[v] for v in FMAIN], series, ref_label="never move (1x)")
 
     info = {
         "local_frac": ("Local capacity as a fraction of the footprint", False),
