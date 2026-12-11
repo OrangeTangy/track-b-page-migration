@@ -1,11 +1,14 @@
 """Build, test, run and analyze the page-migration simulator.
 
     python scripts/run.py build      compile src/pagesim.c
-    python scripts/run.py test       correctness checks against closed-form answers
+    python scripts/run.py test       correctness checks (tests/test_pagesim.py)
+    python scripts/run.py validate   check the committed data (tests/validate_data.py)
     python scripts/run.py collect    run every experiment, write data/raw.jsonl
     python scripts/run.py analyze    tables (results/RESULTS.md) and figures (figures/*.svg)
     python scripts/run.py followup   follow-up study: data/followup.jsonl, results/FOLLOWUP.md
-    python scripts/run.py all        all of the above
+    python scripts/run.py all        build, test, collect, analyze, followup, validate
+
+The experiment matrix (seeds, sweeps, sampling periods) is in experiments/config.json.
 """
 
 import itertools
@@ -23,7 +26,9 @@ import charts  # noqa: E402  (dependency-free SVG plotter, scripts/charts.py)
 
 EXE = HERE / "build" / ("pagesim.exe" if os.name == "nt" else "pagesim")
 RAW = HERE / "data" / "raw.jsonl"
-SEEDS = [1, 2, 3]
+CONFIG = json.loads((HERE / "experiments" / "config.json").read_text())
+SEEDS = CONFIG["seeds"]
+WORKLOADS = CONFIG["workloads"]
 # Each variant is a policy plus any non-default settings.
 VARIANTS = {
     "none": dict(policy="none"),
@@ -63,15 +68,8 @@ FLABEL = dict(LABEL, window="per-phase oracle", window_free="per-phase oracle, f
 FMAIN = ["none", "oracle", "window", "window_free", "count16", "cost", "rate"]
 FSWEEP = ["none", "oracle", "window", "count16", "cost", "rate"]
 FSAMPLE = ["count", "count16", "cost", "rate"]
-SAMPLES = [1, 4, 16, 64, 256]
-SWEEPS = {
-    "local_frac": [0.0625, 0.125, 0.25, 0.5, 0.75],
-    "lat_remote": [170, 250, 400, 600],
-    "mig_overhead": [500, 2000, 8000, 32000],
-    "mig_gbs": [1, 2, 8, 32],
-    "phase_len": [10000, 50000, 200000, 500000, 2000000],
-    "page_kib": [4, 64, 2048],
-}
+SAMPLES = CONFIG["followup_sampling_periods"]
+SWEEPS = CONFIG["sweeps_on_phase"]
 METRICS = ["throughput_macc_s", "local_fraction", "promotions", "migration_bytes",
            "mean_ns", "p95_ns", "p99_ns", "p999_ns", "link_util"]
 
@@ -97,116 +95,42 @@ def build():
 # ---------------------------------------------------------------- tests
 
 def test():
-    small = dict(accesses=400000, footprint_mib=64)
-    checks = []
+    sys.path.insert(0, str(HERE / "tests"))
+    import test_pagesim
+    test_pagesim.main()
 
-    def check(name, ok, detail=""):
-        checks.append((name, ok))
-        print(("PASS " if ok else "FAIL ") + name + (f"  ({detail})" if detail else ""))
 
-    r = sim(policy="ideal", **small)
-    check("all-local run sees exactly the local latency",
-          r["local_fraction"] == 1 and abs(r["mean_ns"] - r["lat_local"]) < 1e-9)
-
-    r = sim(policy="none", local_frac=0, **small)
-    expect = r["lat_remote"] + 64 / r["link_gbs"]
-    check("all-remote run sees remote latency + link occupancy",
-          r["local_fraction"] == 0 and abs(r["mean_ns"] - expect) < 1e-9, f"{r['mean_ns']} vs {expect}")
-
-    for f in (0.1, 0.5, 0.9):
-        r = sim(workload="uniform", policy="none", local_frac=f, **small)
-        hit = r["local_fraction"]
-        expect = hit * r["lat_local"] + (1 - hit) * (r["lat_remote"] + 64 / r["link_gbs"])
-        # First touch slightly favours pages that happen to be accessed more often, so the
-        # hit rate is a little above f; the latency identity must hold exactly either way.
-        check(f"uniform traffic, {f:.0%} local: hit rate near f, mean = hit x L + miss x R",
-              abs(hit - f) < 0.03 and abs(r["mean_ns"] - expect) < 1e-3,
-              f"local {hit:.3f}, mean {r['mean_ns']:.3f} vs {expect:.3f}")
-
-    for pol in POLICIES:
-        r = sim(workload="phase", **VARIANTS[pol], **small)
-        total = r["accesses"] * (r["gap"] + r["mean_ns"])
-        check(f"{pol}: time = accesses x (gap + mean latency)",
-              abs(r["time_ns"] - total) / total < 1e-6)
-        check(f"{pol}: migration bytes = (promotions + demotions) x page size",
-              r["migration_bytes"] == (r["promotions"] + r["demotions"]) * r["page_kib"] * 1024)
-
-    a = sim(workload="phase", policy="cost", seed=7, **small)
-    b = sim(workload="phase", policy="cost", seed=7, **small)
-    check("same seed gives an identical run", a == b)
-
-    for w in ("stable", "phase"):
-        n = sim(workload=w, policy="none", **small)
-        o = sim(workload=w, policy="oracle", **small)
-        check(f"{w}: oracle static placement hits local at least as often as first touch",
-              o["local_fraction"] >= n["local_fraction"])
-
-    r = sim(policy="cost", **small)
-    copy = r["page_kib"] * 1024 / r["mig_gbs"]
-    expect = (r["mig_overhead"] + copy) / (r["lat_remote"] - r["lat_local"])
-    check("break-even access count matches N > C / (L_remote - L_local)",
-          abs(r["break_even_accesses"] - expect) < 0.01, f"{expect:.2f} accesses")
-
-    bad = subprocess.run([str(EXE), "--policy", "nonsense"], capture_output=True)
-    check("an unknown policy name is rejected", bad.returncode == 2)
-
-    # ---- follow-up additions
-    for pol in ("count", "cost", "rate"):
-        a = sim(workload="phase", policy=pol, **small)
-        b = sim(workload="phase", policy=pol, sample=1, **small)
-        check(f"{pol}: --sample 1 reproduces the unsampled run exactly", a == b)
-    for name, opts in [("rate", dict(policy="rate")), ("window", dict(policy="window")),
-                       ("cost sampled 1/16", dict(policy="cost", sample=16)),
-                       ("rate sampled 1/16", dict(policy="rate", sample=16))]:
-        r = sim(workload="phase", **opts, **small)
-        total = r["accesses"] * (r["gap"] + r["mean_ns"])
-        check(f"{name}: time and traffic conservation",
-              abs(r["time_ns"] - total) / total < 1e-6 and
-              r["migration_bytes"] == (r["promotions"] + r["demotions"]) * r["page_kib"] * 1024)
-    o = sim(workload="stable", policy="oracle", **small)
-    w = sim(workload="stable", policy="window", phase_len=small["accesses"], **small)
-    check("per-phase oracle with one window equals the static oracle",
-          (w["local_hits"], w["time_ns"], w["promotions"]) == (o["local_hits"], o["time_ns"], 0))
-    # the small trace is shorter than one default phase, so use 4 phases of 100,000 accesses
-    w = sim(workload="phase", phase_len=100000, **FVARIANTS["window_free"], **small)
-    o = sim(workload="phase", phase_len=100000, policy="oracle", **small)
-    check("per-phase oracle with free moves hits local more often than the static oracle (phase)",
-          w["local_fraction"] > o["local_fraction"], f"{w['local_fraction']:.3f} vs {o['local_fraction']:.3f}")
-    r = sim(workload="scan", policy="rate", **small)
-    check("rate estimate reacts inside a 64-access burst (scan: > 90% local)",
-          r["local_fraction"] > 0.9, f"{r['local_fraction']:.3f}")
-    bad = subprocess.run([str(EXE), "--sample", "0"], capture_output=True)
-    check("a zero sampling period is rejected", bad.returncode == 2)
-
-    failed = [name for name, ok in checks if not ok]
-    print(f"{len(checks) - len(failed)}/{len(checks)} checks passed")
-    if failed:
-        sys.exit(1)
+def validate():
+    sys.path.insert(0, str(HERE / "tests"))
+    import validate_data
+    validate_data.main()
 
 
 # ---------------------------------------------------------------- experiments
 
 def experiments():
     """Yield (experiment, swept value, variant, options) for every run."""
-    for w, var, seed in itertools.product(["stable", "phase", "uniform", "scan"], POLICIES, SEEDS):
+    for w, var, seed in itertools.product(WORKLOADS, POLICIES, SEEDS):
         yield "main", w, var, dict(workload=w, seed=seed, **VARIANTS[var])
 
-    sweeps = {
-        "local_frac": [0.0625, 0.125, 0.25, 0.5, 0.75],
-        "lat_remote": [170, 250, 400, 600],
-        "mig_overhead": [500, 2000, 8000, 32000],
-        "mig_gbs": [1, 2, 8, 32],
-        "phase_len": [10000, 50000, 200000, 500000, 2000000],
-        "page_kib": [4, 64, 2048],
-    }
-    for key, values in sweeps.items():
+    for key, values in SWEEPS.items():
         for v, var, seed in itertools.product(values, DYNAMIC, SEEDS):
             yield key, v, var, dict(workload="phase", seed=seed, **VARIANTS[var], **{key: v})
 
-    for v, seed in itertools.product([1, 2, 4, 8, 16, 32], SEEDS):
+    for v, seed in itertools.product(CONFIG["tuning_on_phase"]["threshold"], SEEDS):
         yield "threshold", v, "count", dict(workload="phase", policy="count", seed=seed, threshold=v)
-    for v, seed in itertools.product([0.25, 0.5, 1, 1.5, 3, 6], SEEDS):
+    for v, seed in itertools.product(CONFIG["tuning_on_phase"]["hysteresis"], SEEDS):
         yield "hysteresis", v, "cost", dict(workload="phase", policy="cost", seed=seed, hysteresis=v)
+
+
+def write_csv(rows, path):
+    """Same rows as the JSONL file, one column per key, for spreadsheets."""
+    import csv
+    keys = sorted({k for r in rows for k in r})
+    with open(path, "w", newline="") as f:
+        w = csv.DictWriter(f, fieldnames=keys, lineterminator="\n")
+        w.writeheader()
+        w.writerows(rows)
 
 
 def collect():
@@ -223,7 +147,8 @@ def collect():
         rows = list(pool.map(one, jobs))
     RAW.parent.mkdir(exist_ok=True)
     RAW.write_text("".join(json.dumps(r, sort_keys=True) + "\n" for r in rows))
-    print("wrote", RAW.relative_to(HERE), len(rows), "rows")
+    write_csv(rows, RAW.with_suffix(".csv"))
+    print("wrote", RAW.relative_to(HERE), len(rows), "rows (+ .csv)")
 
 
 # ---------------------------------------------------------------- analysis
@@ -261,7 +186,7 @@ def analyze():
     out.append("# Results (generated by `scripts/run.py analyze`)\n")
     out.append("Medians over 3 seeds; [min-max] across seeds. Throughput is million accesses per "
                "second of simulated time; speedup is against static first-touch placement.\n")
-    for w in ["stable", "phase", "uniform", "scan"]:
+    for w in WORKLOADS:
         base = med(main[(w, "none")], "throughput_macc_s")
         out.append(f"\n## Workload: {w}\n")
         out.append("| Policy | Throughput (M acc/s) | Speedup | Local hits | Pages promoted | "
@@ -330,7 +255,7 @@ def analyze():
 
     # main comparison as grouped points: x = policy index
     series = []
-    for w in ["stable", "phase", "uniform", "scan"]:
+    for w in WORKLOADS:
         pts = []
         for i, pol in enumerate(POLICIES):
             m, lo, hi = spread(main[(w, pol)], "throughput_macc_s")
@@ -340,7 +265,7 @@ def analyze():
                 "Policy: " + ", ".join(f"{i + 1}={LABEL[p]}" for i, p in enumerate(POLICIES)),
                 "Throughput (million accesses / s)", series,
                 subtitle="Simulated | medians of 3 seeds; whiskers = seed min-max",
-                points_only=tuple(["stable", "phase", "uniform", "scan"]))
+                points_only=tuple(WORKLOADS))
 
     (HERE / "results").mkdir(exist_ok=True)
     (HERE / "results" / "RESULTS.md").write_text("\n".join(out) + "\n", encoding="utf-8")
@@ -350,7 +275,7 @@ def analyze():
 # ---------------------------------------------------------------- follow-up study
 
 def followup_jobs():
-    for w, var, seed in itertools.product(["stable", "phase", "uniform", "scan"], FMAIN, SEEDS):
+    for w, var, seed in itertools.product(WORKLOADS, FMAIN, SEEDS):
         yield "main", w, var, dict(workload=w, seed=seed, **FVARIANTS[var])
     for key, values in SWEEPS.items():
         for v, var, seed in itertools.product(values, FSWEEP, SEEDS):
@@ -373,7 +298,8 @@ def run_jobs(jobs, path):
         rows = list(pool.map(one, jobs))
     path.parent.mkdir(exist_ok=True)
     path.write_text("".join(json.dumps(r, sort_keys=True) + "\n" for r in rows))
-    print("wrote", path.relative_to(HERE), len(rows), "rows")
+    write_csv(rows, path.with_suffix(".csv"))
+    print("wrote", path.relative_to(HERE), len(rows), "rows (+ .csv)")
 
 
 def followup():
@@ -384,7 +310,7 @@ def followup():
            "Medians over 3 seeds; [min-max] across seeds. Throughput is million accesses per second of "
            "simulated time; speedup is against static first-touch placement.\n"]
     main = group(rows, "main", ["workload", "variant"])
-    for w in ["stable", "phase", "uniform", "scan"]:
+    for w in WORKLOADS:
         base = med(main[(w, "none")], "throughput_macc_s")
         out.append(f"\n## Workload: {w}\n")
         out.append("| Policy | Throughput (M acc/s) | Speedup | Local hits | Pages promoted | "
@@ -399,13 +325,13 @@ def followup():
                        f"{med(rs, 'p99_ns'):.0f} | {med(rs, 'p999_ns'):.0f} |")
 
     series = []
-    for w in ["stable", "phase", "uniform", "scan"]:
+    for w in WORKLOADS:
         series.append((w, [(i + 1, *spread(main[(w, v)], "throughput_macc_s")) for i, v in enumerate(FMAIN)]))
     charts.plot(HERE / "figures" / "followup-main.svg", "Follow-up: throughput by policy and workload",
                 "Policy: " + ", ".join(f"{i + 1}={FLABEL[v]}" for i, v in enumerate(FMAIN)),
                 "Throughput (million accesses / s)", series,
                 subtitle="Simulated | medians of 3 seeds; whiskers = seed min-max",
-                points_only=tuple(["stable", "phase", "uniform", "scan"]))
+                points_only=tuple(WORKLOADS))
 
     info = {
         "local_frac": ("Local capacity as a fraction of the footprint", False),
@@ -465,7 +391,8 @@ def followup():
 if __name__ == "__main__":
     step = sys.argv[1] if len(sys.argv) > 1 else "all"
     steps = {"build": [build], "test": [test], "collect": [collect], "analyze": [analyze],
-             "followup": [followup], "all": [build, test, collect, analyze, followup]}
+             "followup": [followup], "validate": [validate],
+             "all": [build, test, collect, analyze, followup, validate]}
     if step not in steps:
         sys.exit(__doc__)
     for fn in steps[step]:

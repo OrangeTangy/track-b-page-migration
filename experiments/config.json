@@ -1,0 +1,18 @@
+{
+  "_about": "Experiment matrix read by scripts/run.py. Simulator defaults are in src/pagesim.c (cfg) and in report/report.md, section 3. Every run is one (workload, policy variant, seed) with at most one setting changed.",
+  "seeds": [1, 2, 3],
+  "workloads": ["stable", "phase", "uniform", "scan"],
+  "sweeps_on_phase": {
+    "local_frac": [0.0625, 0.125, 0.25, 0.5, 0.75],
+    "lat_remote": [170, 250, 400, 600],
+    "mig_overhead": [500, 2000, 8000, 32000],
+    "mig_gbs": [1, 2, 8, 32],
+    "phase_len": [10000, 50000, 200000, 500000, 2000000],
+    "page_kib": [4, 64, 2048]
+  },
+  "tuning_on_phase": {
+    "threshold": [1, 2, 4, 8, 16, 32],
+    "hysteresis": [0.25, 0.5, 1, 1.5, 3, 6]
+  },
+  "followup_sampling_periods": [1, 4, 16, 64, 256]
+}
