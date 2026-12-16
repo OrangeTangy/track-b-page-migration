@@ -13,7 +13,7 @@ This maps every Track B requirement and rubric category to the evidence that add
 | 5 | Quantitative evaluation with sensitivity analysis | §5: 4 workloads x 7 policies; §6: 6 one-at-a-time sweeps (local capacity, remote latency, migration cost, copy bandwidth, phase length, page size) plus tuning sweeps for both policy knobs; §8: the same sweeps for the new rules, plus a sampling sweep. 1,089 runs, medians of 3 seeds, min-max whiskers |
 | 6 | Honest analysis: negative results, failed ideas, sensitivity to assumptions, next steps | §7: five regimes where migration hurts; §8: four of nine pre-registered predictions failed and are reported as failed; §9: failed ideas, assumptions checked against the data, sensitivity of the policy ranking; §10: next steps |
 | 7 | Reproducibility: README with exact setup and commands, scripts/configs, raw data (CSV), plots generated from scripts, one command | [README](../README.md) and §11; `python scripts/run.py all` rebuilds, tests, reruns all 1,089 runs and regenerates every table and figure byte for byte; [experiments/config.json](../experiments/config.json); [data/raw.csv](../data/raw.csv), [data/followup.csv](../data/followup.csv) |
-| 8 | AI-use note in the report and README | §12, README "AI use", [AI-USE.md](../AI-USE.md): what the student did (project, prompt, workload and settings scripts, measured latency, hand checks of three results), what the AI did, what was checked, and the limits |
+| 8 | AI-use note in the report and README | §12, README "AI use", [AI-USE.md](../AI-USE.md): what the student did (project, prompt, measured latency, hand checks of three results), what the AI did, what was checked, and the limits |
 
 ## Rubric categories (200)
 

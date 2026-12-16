@@ -92,4 +92,4 @@ AI-USE.md                 how AI tools were used
 
 ### AI use
 
-The student chose the project, designed the prompt that defined it, wrote the use-case (workload) and settings scripts, and supplied the measured 122 ns latency. Claude Code (Anthropic) built the simulator around them, wrote the run and analysis scripts and tests, ran the experiments and verification, and drafted the report and docs. [AI-USE.md](AI-USE.md) gives the details, what was checked, and the limits of the AI's work.
+The student chose the project, designed the prompt that defined it, supplied the measured 122 ns latency and checked three results by hand. Claude Code (Anthropic) built the simulator, including the workloads and the settings swept, wrote the run and analysis scripts and tests, ran the experiments and verification, and drafted the report and docs. [AI-USE.md](AI-USE.md) gives the details, what was checked, and the limits of the AI's work.

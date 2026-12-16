@@ -357,6 +357,6 @@ It prints one JSON line with every setting and metric.
 
 ## 12. AI use
 
-The student chose the project, designed the prompt that defined it, wrote the use-case (workload) and settings scripts (page size, phase length), and supplied the measured 122 ns local latency. Claude Code (Anthropic) built the simulator around them, wrote the run and analysis scripts and tests, ran the experiments and verification for both studies, and drafted this report and the README. The full note is in [AI-USE.md](../AI-USE.md): which tool did what, what was checked and how, and the limits of the AI's work.
+The student chose the project, designed the prompt that defined it and supplied the measured 122 ns local latency. Claude Code (Anthropic) built the simulator, including the workloads and the settings swept (page size, phase length and the rest), wrote the run and analysis scripts and tests, ran the experiments and verification for both studies, and drafted this report and the README. The full note is in [AI-USE.md](../AI-USE.md): which tool did what, what was checked and how, and the limits of the AI's work.
 
 The student also checked three results by hand against the tables: the break-even count ((2000 + 512) / (250 − 122) = 19.6 accesses), the all-local throughput (1000 / (20 + 122) ns = 7.04 M accesses/s) and the remote latency (250 + 64 / 32 = 252 ns).
